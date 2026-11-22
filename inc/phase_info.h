@@ -18,6 +18,7 @@
 #define PHASE_INFO_H
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,14 +43,21 @@ struct phase_info {
 };
 
 // One measured phase's statistics: what its governed modules reported, in both output formats.
-// A phase is the measurement window, so there is exactly one set of numbers per entry.
+// lines/stats cover the whole phase; roi holds the same collection for each consumer, by name,
+// taken at the moment that consumer finished the phase.
 struct phase_stats {
+  struct region {
+    std::vector<std::string> lines;
+    nlohmann::json stats;
+  };
+
   std::string name;
   // (consumer id, workload description) -- the id comes from the consumer being fed, not from
   // counting producers, so a consumer with two producers names both against itself.
   std::vector<std::pair<int, std::string>> workloads;
   std::vector<std::string> lines; // every reporting module's plaintext lines, in interface order
   nlohmann::json stats;           // [interface][model][instance name]
+  std::map<std::string, region> roi;
 };
 
 } // namespace champsim

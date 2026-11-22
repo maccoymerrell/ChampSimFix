@@ -112,10 +112,23 @@ void phase_controller::end_phase_on_modules(const champsim::phase_info& phase)
   completed_stats_ = std::move(stats);
 }
 
+void phase_controller::finish_consumer_on_modules(const champsim::phase_info& phase, int consumer_id)
+{
+  end_phase_on_modules(phase);
+  if (auto collected = std::exchange(completed_stats_, std::nullopt); collected.has_value()) {
+    auto finished = std::find_if(std::begin(governed_consumers_), std::end(governed_consumers_),
+                                 [consumer_id](const auto& sc) { return sc.get().consumer_id() == consumer_id; });
+    roi_stats_[finished->get().consumer_name()] = {std::move(collected->lines), std::move(collected->stats)};
+  }
+}
+
 std::optional<champsim::phase_stats> phase_controller::take_phase_stats()
 {
   auto collected = std::move(completed_stats_);
   completed_stats_.reset();
+  if (collected.has_value()) {
+    collected->roi = std::exchange(roi_stats_, {});
+  }
   return collected;
 }
 
@@ -325,6 +338,10 @@ public:
         --incomplete_count_;
         newly_completed_.push_back(static_cast<unsigned>(tracked.idx));
       }
+    }
+
+    for (unsigned id : newly_completed_) {
+      finish_consumer_on_modules(*current_phase_, static_cast<int>(id));
     }
 
     bool all_complete = !tracked_.empty() && incomplete_count_ == 0;

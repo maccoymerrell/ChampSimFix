@@ -43,6 +43,12 @@ measured; it defaults to ``!is_warmup``, and setting it explicitly allows unmeas
 non-warmup phases (e.g. a fast-forward region between warmup and the measured region).
 A phase appears in the results exactly when its ``roi`` is set.
 
+A measured phase reports two sets of statistics. ``sim`` covers the whole phase, which runs
+until its last consumer reaches the phase length. ``roi`` holds one collection per consumer,
+keyed by the consumer's name: what every governed module reported at the moment that consumer
+reached the phase length. A consumer that finishes early keeps running, so the two agree only
+for the last consumer to finish.
+
 ------------------------------------------
 Packets: Producers and Consumers
 ------------------------------------------

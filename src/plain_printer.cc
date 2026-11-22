@@ -37,8 +37,15 @@ std::vector<std::string> champsim::plain_printer::format(champsim::phase_stats& 
     lines.push_back(fmt::format("CPU {} runs {}", consumer, description));
   }
 
+  for (const auto& [consumer, roi] : stats.roi) {
+    lines.emplace_back("");
+    lines.push_back(fmt::format("Region of Interest Statistics ({})", consumer));
+    lines.emplace_back("");
+    lines.insert(lines.end(), roi.lines.begin(), roi.lines.end());
+  }
+
   lines.emplace_back("");
-  lines.emplace_back("Region of Interest Statistics");
+  lines.emplace_back("Simulation Statistics");
   lines.emplace_back("");
   lines.insert(lines.end(), stats.lines.begin(), stats.lines.end());
 

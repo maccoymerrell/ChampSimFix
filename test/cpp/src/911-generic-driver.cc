@@ -209,7 +209,7 @@ TEST_CASE("controller completes when the consumer reaches the phase length")
   REQUIRE(completed[0] == 0);
   REQUIRE(custom_op.phase_begun);
   REQUIRE(custom_op.op_count >= 5);
-  REQUIRE(custom_op.ended_phases.size() == 1); // the controller ended the phase on the operables
+  REQUIRE(custom_op.ended_phases.size() == 2); // the operables reported when the consumer finished and when the phase ended
 }
 
 TEST_CASE("controller drive works with a null completion callback")

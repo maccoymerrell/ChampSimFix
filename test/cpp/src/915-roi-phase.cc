@@ -146,5 +146,68 @@ TEST_CASE("A module is driven identically through measured and unmeasured phases
   // Whether a phase is measured is the controller's business: the module hears every phase edge the
   // same way and is told only whether it is warming up. Nothing about roi reaches it.
   REQUIRE(probe.begins == std::vector<bool>{true, false, false});
-  REQUIRE(probe.ends == 3);
+  REQUIRE(probe.ends == 6); // per phase: when its consumer finished, and when the phase ended
+}
+
+namespace
+{
+// A consumer that reports how far it has run.
+struct progress_core_915 : public mock_core_915 {
+  using mock_core_915::mock_core_915;
+  void end_phase(champsim::stat_report& out) override { out.json().add("progress", instr_count); }
+};
+static champsim::modules::core_module::register_module<progress_core_915> progress_core_reg_915("PROGRESS_CORE_915");
+} // namespace
+
+TEST_CASE("A consumer's region of interest is every module's report at the moment it finished the phase")
+{
+  using status = champsim::modules::phase_controller::status;
+
+  auto env_builder = champsim::modules::ModuleBuilder("env_roi_region", "MOCK_ENV_915");
+  auto* env = champsim::modules::environment_module::create_instance(env_builder, static_cast<champsim::modules::environment_module*>(nullptr));
+  auto* mock_env = dynamic_cast<mock_env_915*>(env);
+
+  auto fast_builder = champsim::modules::ModuleBuilder("fast", "PROGRESS_CORE_915");
+  auto slow_builder = champsim::modules::ModuleBuilder("slow", "PROGRESS_CORE_915");
+  auto* fast = dynamic_cast<progress_core_915*>(champsim::modules::core_module::create_instance(fast_builder, env));
+  auto* slow = dynamic_cast<progress_core_915*>(champsim::modules::core_module::create_instance(slow_builder, env));
+  fast->set_consumer_id(0);
+  slow->set_consumer_id(1);
+  mock_env->cores_ = {fast, slow};
+
+  auto phases_json = nlohmann::json::array({nlohmann::json{{"name", "Measured"}, {"is_warmup", false}, {"length", 10}}});
+  auto pc_builder = champsim::modules::ModuleBuilder("pc_roi_region", "PHASE_CONTROLLER")
+    .add_parameter("deadlock_cycles", 1000)
+    .add_parameter("phases", phases_json);
+  auto* pc = champsim::modules::phase_controller::create_instance(pc_builder, env);
+
+  pc->advance(0);
+
+  // The fast consumer reaches the phase length while the slow one is partway there.
+  fast->instr_count = 10;
+  slow->instr_count = 3;
+  REQUIRE(pc->advance(1) == status::CONTINUE);
+
+  // The fast consumer keeps running until the slow one finishes.
+  fast->instr_count = 25;
+  slow->instr_count = 10;
+  REQUIRE(pc->advance(1) == status::COMPLETE);
+
+  auto stats = pc->take_phase_stats();
+  REQUIRE(stats.has_value());
+  REQUIRE(stats->roi.size() == 2);
+
+  auto progress = [](const nlohmann::json& collected, const std::string& name) {
+    return collected.at("core").at("PROGRESS_CORE_915").at(name).at("progress").get<uint64_t>();
+  };
+
+  // Each region holds every module, as it stood when that consumer finished.
+  REQUIRE(progress(stats->roi.at("fast").stats, "fast") == 10);
+  REQUIRE(progress(stats->roi.at("fast").stats, "slow") == 3);
+  REQUIRE(progress(stats->roi.at("slow").stats, "fast") == 25);
+  REQUIRE(progress(stats->roi.at("slow").stats, "slow") == 10);
+
+  // The whole phase ends with its last consumer, so it agrees with that consumer's region alone.
+  REQUIRE(stats->stats == stats->roi.at("slow").stats);
+  REQUIRE(stats->stats != stats->roi.at("fast").stats);
 }

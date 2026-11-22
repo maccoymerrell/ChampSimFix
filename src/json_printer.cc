@@ -28,7 +28,11 @@ void to_json(nlohmann::json& j, const champsim::phase_stats& stats)
 {
   std::vector<std::string> traces;
   std::transform(std::begin(stats.workloads), std::end(stats.workloads), std::back_inserter(traces), [](const auto& w) { return w.second; });
-  j = nlohmann::json{{"name", stats.name}, {"traces", traces}, {"roi", stats.stats}};
+  nlohmann::json roi = nlohmann::json::object();
+  for (const auto& [consumer, region] : stats.roi) {
+    roi[consumer] = region.stats;
+  }
+  j = nlohmann::json{{"name", stats.name}, {"traces", traces}, {"roi", roi}, {"sim", stats.stats}};
 }
 } // namespace champsim
 

@@ -18,6 +18,7 @@
 #define PHASE_CONTROLLER_H
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -85,6 +86,9 @@ protected:
   // stats are stashed for take_phase_stats(); an unmeasured phase's are discarded, but every module
   // is ended either way.
   void end_phase_on_modules(const champsim::phase_info& phase);
+  // A governed consumer finished the phase: collects what every governed module reports at that
+  // moment and keeps it as the consumer's region of interest.
+  void finish_consumer_on_modules(const champsim::phase_info& phase, int consumer_id);
 
   // The packet_consumers among the governed module_lifecycle-havers. Cast once at construction (the
   // governed set is fixed for the run), not re-derived on every advance().
@@ -95,6 +99,7 @@ private:
   std::vector<champsim::module_lifecycle*> governed_;
   std::vector<std::reference_wrapper<packet_consumer>> governed_consumers_;
   std::optional<champsim::phase_stats> completed_stats_;
+  std::map<std::string, champsim::phase_stats::region> roi_stats_;
 };
 } // namespace champsim::modules
 

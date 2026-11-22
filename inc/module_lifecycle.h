@@ -35,6 +35,7 @@ struct module_lifecycle {
   // Phase edges. Ending a phase and reporting what it measured are one event -- the numbers are
   // final exactly then -- so end_phase finalises its counters and writes them into the report,
   // plaintext lines and JSON alike. A module that reports nothing publishes no statistics.
+  // end_phase is also called when a governed consumer finishes the phase, while the phase runs on.
   virtual void begin_phase(bool /*warmup*/) {}
   virtual void end_phase(stat_report& /*out*/) {}
 
