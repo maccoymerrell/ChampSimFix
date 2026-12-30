@@ -535,7 +535,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
       } else {
         assert(sq_it->instr_id < instr.instr_id);      // The found SQ entry is a prior store
         sq_it->lq_depend_on_me.emplace_back(*q_entry); // Forward the load when the store finishes
-        (*q_entry)->producer_id = sq_it->instr_id;     // The load waits on the store to finish
+        (*q_entry)->forwarding_store_id = sq_it->instr_id; // The load waits on the store to finish
 
         if constexpr (champsim::debug_print) {
           fmt::print("[DISPATCH] {} instr_id: {} waits on: {}\n", __func__, instr.instr_id, sq_it->instr_id);
@@ -581,7 +581,7 @@ long O3_CPU::operate_lsq()
   champsim::bandwidth load_bw{LQ_WIDTH};
 
   for (auto& lq_entry : LQ) {
-    if (load_bw.has_remaining() && lq_entry.has_value() && lq_entry->producer_id == std::numeric_limits<uint64_t>::max() && !lq_entry->fetch_issued
+    if (load_bw.has_remaining() && lq_entry.has_value() && lq_entry->forwarding_store_id == std::numeric_limits<uint64_t>::max() && !lq_entry->fetch_issued
         && lq_entry->ready_time < current_time) {
       auto success = execute_load(*lq_entry);
       if (success) {
@@ -605,7 +605,7 @@ void O3_CPU::do_finish_store(const LSQ_ENTRY& sq_entry)
   // Release dependent loads
   for (std::optional<LSQ_ENTRY>& dependent : sq_entry.lq_depend_on_me) {
     assert(dependent.has_value()); // LQ entry is still allocated
-    assert(dependent->producer_id == sq_entry.instr_id);
+    assert(dependent->forwarding_store_id == sq_entry.instr_id);
 
     dependent->finish(std::begin(ROB), std::end(ROB));
     dependent.reset();
@@ -754,9 +754,9 @@ long O3_CPU::retire_rob()
 
 void O3_CPU::fill_from_producers()
 {
-  for (auto* src : instruction_producer_pimpl) {
+  for (auto* producer : instruction_producer_pimpl) {
     for (auto space = instructions_requested(); space > 0; --space) {
-      auto instr = src->next();
+      auto instr = producer->next();
       if (!instr.has_value()) {
         break;
       }
@@ -768,8 +768,8 @@ void O3_CPU::fill_from_producers()
 std::vector<std::string> O3_CPU::producer_descriptions() const
 {
   std::vector<std::string> out;
-  for (const auto* src : instruction_producer_pimpl) {
-    if (auto desc = src->describe(); !desc.empty()) {
+  for (const auto* producer : instruction_producer_pimpl) {
+    if (auto desc = producer->describe(); !desc.empty()) {
       out.push_back(std::move(desc));
     }
   }
@@ -780,7 +780,7 @@ bool O3_CPU::producers_eof() const
 {
   if (instruction_producer_pimpl.empty())
     return true;
-  return std::all_of(instruction_producer_pimpl.begin(), instruction_producer_pimpl.end(), [](const auto* src) { return src->eof(); });
+  return std::all_of(instruction_producer_pimpl.begin(), instruction_producer_pimpl.end(), [](const auto* producer) { return producer->eof(); });
 }
 
 void O3_CPU::impl_initialize_branch_predictor() const
@@ -847,8 +847,8 @@ void O3_CPU::print_deadlock()
   // print LQ entry
   auto lq_pack = [period = clock_period](const auto& entry) {
     std::string depend_id{"-"};
-    if (entry->producer_id != std::numeric_limits<uint64_t>::max()) {
-      depend_id = std::to_string(entry->producer_id);
+    if (entry->forwarding_store_id != std::numeric_limits<uint64_t>::max()) {
+      depend_id = std::to_string(entry->forwarding_store_id);
     }
     return std::tuple{entry->instr_id, entry->virtual_address, entry->fetch_issued, entry->ready_time.time_since_epoch() / period, depend_id};
   };
@@ -857,7 +857,7 @@ void O3_CPU::print_deadlock()
   auto sq_pack = [period = clock_period](const auto& entry) {
     std::vector<uint64_t> depend_ids;
     std::transform(std::begin(entry.lq_depend_on_me), std::end(entry.lq_depend_on_me), std::back_inserter(depend_ids),
-                   [](const std::optional<LSQ_ENTRY>& lq_entry) { return lq_entry->producer_id; });
+                   [](const std::optional<LSQ_ENTRY>& lq_entry) { return lq_entry->forwarding_store_id; });
     return std::tuple{entry.instr_id, entry.virtual_address, entry.fetch_issued, entry.ready_time.time_since_epoch() / period, depend_ids};
   };
   std::string_view sq_fmt{"instr_id: {} address: {} fetch_issued: {} event_cycle: {} LQ waiting: {}"};

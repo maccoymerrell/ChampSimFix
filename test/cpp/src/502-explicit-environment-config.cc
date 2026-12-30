@@ -38,7 +38,7 @@ json load_config(const std::string& filename) {
                                 [](const json& k) { return k.value("module", "") == "instruction_producer"; }),
                  kids.end());
       kids.push_back(json{
-        {"name",   "t502_null_ws_" + std::to_string(idx++)},
+        {"name",   "t502_null_producer_" + std::to_string(idx++)},
         {"module", "instruction_producer"},
         {"model",  "NULL_INSTRUCTION_PRODUCER"}
       });

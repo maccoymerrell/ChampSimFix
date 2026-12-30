@@ -486,7 +486,7 @@ public:
     std::function<bool(const std::string&)> model_is_consumer;
     std::function<bool(const std::string&)> model_is_producer;
     // Per-instance dynamic_cast to the packet_producer mixin (matching
-    // to_packet_consumer): any model of any interface may hold a stream.
+    // to_packet_consumer): any model of any interface may be a producer.
     std::function<packet_producer*(const std::any&)> to_packet_producer;
     // Creates a typed null pointer wrapped in std::any
     std::function<std::any()> make_null_pointer;

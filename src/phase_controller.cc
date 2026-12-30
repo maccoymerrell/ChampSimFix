@@ -46,25 +46,25 @@ phase_controller::phase_controller(environment_module* env, std::vector<champsim
 {
   // An unspecified governed set means all module_lifecycle modules in the environment.
   if (governed_.empty()) {
-    for (auto& mp : env_->typed_view<champsim::module_lifecycle>("module_lifecycle")) {
-      governed_.push_back(&mp.get());
+    for (auto& lifecycle : env_->typed_view<champsim::module_lifecycle>("module_lifecycle")) {
+      governed_.push_back(&lifecycle.get());
     }
   }
 
   // The governed set is fixed for the run: identify its packet_consumers once, here, so advance()'s
   // per-cycle completion/health/deadlock checks iterate this cached vector instead of dynamic_cast-ing
   // (and heap-allocating a fresh vector) every cycle.
-  for (auto* mp : governed_) {
-    if (auto* sc = dynamic_cast<packet_consumer*>(mp)) {
-      governed_consumers_.emplace_back(*sc);
+  for (auto* lifecycle : governed_) {
+    if (auto* consumer = dynamic_cast<packet_consumer*>(lifecycle)) {
+      governed_consumers_.emplace_back(*consumer);
     }
   }
 }
 
 void phase_controller::begin_phase_on_modules(const champsim::phase_info& phase) const
 {
-  for (auto* mp : governed_) {
-    mp->begin_phase(phase.is_warmup);
+  for (auto* lifecycle : governed_) {
+    lifecycle->begin_phase(phase.is_warmup);
   }
   champsim::hooks::phase_begin.emit(phase);
 }
@@ -74,11 +74,11 @@ void phase_controller::end_phase_on_modules(const champsim::phase_info& phase)
   // Every governed module ends the phase and reports it in the same call. A module that reports
   // nothing publishes no statistics (a PTW is phase-aware yet has none).
   std::vector<std::pair<champsim::module_lifecycle*, champsim::stat_report>> reports;
-  for (auto* mp : governed_) {
+  for (auto* lifecycle : governed_) {
     champsim::stat_report report;
-    mp->end_phase(report);
+    lifecycle->end_phase(report);
     if (!report.empty()) {
-      reports.emplace_back(mp, std::move(report));
+      reports.emplace_back(lifecycle, std::move(report));
     }
   }
 
@@ -91,9 +91,9 @@ void phase_controller::end_phase_on_modules(const champsim::phase_info& phase)
 
   // Workload identity comes from this controller's own consumers, each naming what feeds it. Scoped
   // like the rest of the collection, so two controllers do not each report every workload.
-  for (auto& sc : governed_consumers()) {
-    for (auto& desc : sc.get().producer_descriptions()) {
-      stats.workloads.emplace_back(sc.get().consumer_id(), std::move(desc));
+  for (auto& consumer : governed_consumers()) {
+    for (auto& desc : consumer.get().producer_descriptions()) {
+      stats.workloads.emplace_back(consumer.get().consumer_id(), std::move(desc));
     }
   }
 
@@ -103,9 +103,9 @@ void phase_controller::end_phase_on_modules(const champsim::phase_info& phase)
                    [](const auto& lhs, const auto& rhs) { return lhs.first->stat_interface() < rhs.first->stat_interface(); });
 
   stats.stats = nlohmann::json::object();
-  for (const auto& [mp, report] : reports) {
+  for (const auto& [lifecycle, report] : reports) {
     stats.lines.insert(stats.lines.end(), report.text().begin(), report.text().end());
-    stats.stats[mp->stat_interface()][mp->stat_model()][mp->stat_name()] = report.json_object();
+    stats.stats[lifecycle->stat_interface()][lifecycle->stat_model()][lifecycle->stat_name()] = report.json_object();
   }
 
   completed_stats_ = std::move(stats);
@@ -116,7 +116,7 @@ void phase_controller::finish_consumer_on_modules(const champsim::phase_info& ph
   end_phase_on_modules(phase);
   if (auto collected = std::exchange(completed_stats_, std::nullopt); collected.has_value()) {
     auto finished = std::find_if(std::begin(governed_consumers_), std::end(governed_consumers_),
-                                 [consumer_id](const auto& sc) { return sc.get().consumer_id() == consumer_id; });
+                                 [consumer_id](const auto& consumer) { return consumer.get().consumer_id() == consumer_id; });
     roi_stats_[finished->get().consumer_name()] = {std::move(collected->lines), std::move(collected->stats)};
   }
 }
@@ -202,9 +202,9 @@ class default_phase_controller : public champsim::modules::phase_controller
   void report_completions(bool phase_ended) const
   {
     for (unsigned id : newly_completed_) {
-      for (auto& sc : governed_consumers()) {
-        if (sc.get().consumer_id() == static_cast<int>(id)) {
-          auto msg = sc.get().producer_finish_message(current_phase_->name);
+      for (auto& consumer : governed_consumers()) {
+        if (consumer.get().consumer_id() == static_cast<int>(id)) {
+          auto msg = consumer.get().producer_finish_message(current_phase_->name);
           if (!msg.empty()) {
             fmt::print("{} (Simulation time: {:%H hr %M min %S sec})\n", msg, ::elapsed_time());
           }
@@ -212,8 +212,8 @@ class default_phase_controller : public champsim::modules::phase_controller
       }
     }
     if (phase_ended) {
-      for (auto& sc : governed_consumers()) {
-        auto msg = sc.get().phase_complete_message(current_phase_->name);
+      for (auto& consumer : governed_consumers()) {
+        auto msg = consumer.get().phase_complete_message(current_phase_->name);
         if (!msg.empty()) {
           fmt::print("{} (Simulation time: {:%H hr %M min %S sec})\n", msg, ::elapsed_time());
         }
@@ -257,13 +257,13 @@ public:
       health_timer_ = 0;
       health_abort_ = false;
       consumer_complete_.clear();
-      for (auto& sc : governed_consumers()) {
-        int idx = sc.get().consumer_id();
+      for (auto& consumer : governed_consumers()) {
+        int idx = consumer.get().consumer_id();
         if (idx >= 0) {
           consumer_complete_[idx] = false;
-          progress_baseline_[idx] = sc.get().sim_progress();
+          progress_baseline_[idx] = consumer.get().sim_progress();
         }
-        sc.get().reset_health();
+        consumer.get().reset_health();
       }
       phase_begun_ = true;
       return status::CONTINUE;
@@ -276,18 +276,18 @@ public:
 
     // Health aggregation: each consumer judges itself over the window.
     if (++health_timer_ >= health_period_) {
-      for (auto& sc : governed_consumers()) {
-        if (sc.get().consumer_id() < 0) {
+      for (auto& consumer : governed_consumers()) {
+        if (consumer.get().consumer_id() < 0) {
           continue;
         }
         // A consumer that finished the phase because its producers ran dry has nothing left to do;
         // its silence is not a stall. (One that finished on length keeps running and is still judged.)
-        if (consumer_complete_[sc.get().consumer_id()] && sc.get().producers_eof()) {
+        if (consumer_complete_[consumer.get().consumer_id()] && consumer.get().producers_eof()) {
           continue;
         }
-        auto health = sc.get().check_health(health_period_);
+        auto health = consumer.get().check_health(health_period_);
         if (health == consumer_health::stalled) {
-          fmt::print("{} consumer {} reported stalled\n", current_phase_->name, sc.get().consumer_id());
+          fmt::print("{} consumer {} reported stalled\n", current_phase_->name, consumer.get().consumer_id());
           health_abort_ = true;
         }
       }
@@ -299,8 +299,8 @@ public:
     }
 
     // Completion: per-producer EOF (policy-dependent) and progress thresholds.
-    for (auto& sc : governed_consumers()) {
-      int idx = sc.get().consumer_id();
+    for (auto& consumer : governed_consumers()) {
+      int idx = consumer.get().consumer_id();
       if (idx < 0) {
         continue;
       }
@@ -308,7 +308,7 @@ public:
         continue;
       }
 
-      if (sc.get().producers_eof()) {
+      if (consumer.get().producers_eof()) {
         if (complete_all_on_eof_) {
           // Classic behavior: the first exhausted producer ends the phase for everyone.
           for (auto& [other_idx, complete] : consumer_complete_) {
@@ -324,7 +324,7 @@ public:
         continue;
       }
 
-      if ((sc.get().sim_progress() - progress_baseline_[idx]) >= current_phase_->length) {
+      if ((consumer.get().sim_progress() - progress_baseline_[idx]) >= current_phase_->length) {
         consumer_complete_[idx] = true;
         newly_completed_.push_back(static_cast<unsigned>(idx));
       }
@@ -356,8 +356,8 @@ public:
   void print_phase_plan() const override
   {
     std::map<std::string, std::vector<int>> ids_by_unit;
-    for (auto& sc : governed_consumers())
-      ids_by_unit[sc.get().progress_unit()].push_back(sc.get().consumer_id());
+    for (auto& consumer : governed_consumers())
+      ids_by_unit[consumer.get().progress_unit()].push_back(consumer.get().consumer_id());
     if (ids_by_unit.empty())
       ids_by_unit.emplace("packets", std::vector<int>{});
 

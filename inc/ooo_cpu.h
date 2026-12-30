@@ -71,7 +71,8 @@ struct LSQ_ENTRY : champsim::program_ordered<LSQ_ENTRY> {
   champsim::origin origin{};
   bool fetch_issued = false;
 
-  uint64_t producer_id = std::numeric_limits<uint64_t>::max();
+  // The instr_id of the store this load waits on to forward its data; max when it waits on none.
+  uint64_t forwarding_store_id = std::numeric_limits<uint64_t>::max();
   std::vector<std::reference_wrapper<std::optional<LSQ_ENTRY>>> lq_depend_on_me{};
 
   LSQ_ENTRY(champsim::address addr, champsim::program_ordered<LSQ_ENTRY>::id_type id, champsim::address ip, champsim::origin origin);

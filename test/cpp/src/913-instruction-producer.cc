@@ -100,11 +100,11 @@ static champsim::modules::environment_module::register_module<mock_env_913>
 } // anonymous namespace
 
 TEST_CASE("instruction_producer next() returns queued instructions") {
-  auto env_b = champsim::modules::ModuleBuilder("env_ws", "MOCK_ENV_913");
+  auto env_b = champsim::modules::ModuleBuilder("t913_env", "MOCK_ENV_913");
   auto* env = champsim::modules::environment_module::create_instance(env_b, static_cast<champsim::modules::environment_module*>(nullptr));
 
-  auto core_b = champsim::modules::ModuleBuilder("core_ws", "MOCK_CORE_913");
-  auto src_b = champsim::modules::ModuleBuilder("producer_ws", "MOCK_PRODUCER_913");
+  auto core_b = champsim::modules::ModuleBuilder("t913_core", "MOCK_CORE_913");
+  auto src_b = champsim::modules::ModuleBuilder("t913_producer", "MOCK_PRODUCER_913");
   core_b.add_submodule("instruction_producer", std::move(src_b));
   auto* core = champsim::modules::core_module::create_instance(core_b, env);
   auto* mc = dynamic_cast<mock_core_913*>(core);

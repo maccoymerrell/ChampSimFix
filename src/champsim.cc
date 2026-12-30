@@ -61,12 +61,12 @@ void assign_identities(modules::environment_module& env)
   identities().clear();
 
   int next_consumer = 0;
-  for (auto& sc : env.typed_view<modules::packet_consumer>("packet_consumer")) {
-    if (sc.get().consumer_id_pinned()) {
+  for (auto& consumer : env.typed_view<modules::packet_consumer>("packet_consumer")) {
+    if (consumer.get().consumer_id_pinned()) {
       continue; // mirrors another consumer's identity; owns no slot
     }
-    sc.get().set_consumer_id(next_consumer);
-    identities().register_consumer(next_consumer, sc.get().consumer_name());
+    consumer.get().set_consumer_id(next_consumer);
+    identities().register_consumer(next_consumer, consumer.get().consumer_name());
     ++next_consumer;
   }
 
@@ -80,22 +80,22 @@ void assign_identities(modules::environment_module& env)
 
   uint32_t next_producer_group = 0;
   std::map<std::string, uint32_t> producer_group_labels;
-  for (auto& src : env.typed_view<modules::packet_producer>("packet_producer")) {
-    if (src.get().producer_id_pinned()) {
+  for (auto& producer : env.typed_view<modules::packet_producer>("packet_producer")) {
+    if (producer.get().producer_id_pinned()) {
       continue; // mirrors another producer's id; owns no slot
     }
-    const auto& label = src.get().producer_group();
+    const auto& label = producer.get().producer_group();
     if (label.empty()) {
-      src.get().set_producer_id(next_producer_group);
-      identities().register_producer(next_producer_group, src.get().producer_name());
+      producer.get().set_producer_id(next_producer_group);
+      identities().register_producer(next_producer_group, producer.get().producer_name());
       ++next_producer_group;
     } else {
       auto [it, fresh] = producer_group_labels.try_emplace(label, next_producer_group);
       if (fresh) {
         ++next_producer_group;
       }
-      src.get().set_producer_id(it->second);
-      identities().register_producer(it->second, src.get().producer_name());
+      producer.get().set_producer_id(it->second);
+      identities().register_producer(it->second, producer.get().producer_name());
     }
   }
 

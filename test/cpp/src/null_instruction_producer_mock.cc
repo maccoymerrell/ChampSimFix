@@ -24,6 +24,6 @@ struct null_instruction_producer_mock : public champsim::modules::instruction_pr
 };
 
 static champsim::modules::instruction_producer::register_module<null_instruction_producer_mock>
-    null_ws_mock_reg("NULL_INSTRUCTION_PRODUCER");
+    null_producer_mock_reg("NULL_INSTRUCTION_PRODUCER");
 
 } // anonymous namespace

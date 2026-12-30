@@ -20,7 +20,7 @@ const std::string one_instr{{
     '\x3a', '\x13', '\x00', '\x4c', '\x00', '\x00', '\x00', '\x00', // ip
     '\x00', '\x00',                                                 // is branch, taken
     '\x00', '\x3b',                                                 // destination registers
-    '\x00', '\x00', '\x00', '\x00',                                 // producer registers
+    '\x00', '\x00', '\x00', '\x00',                                 // source registers
     '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', // dmem0
     '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', // dmem1
     '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00', // smem0

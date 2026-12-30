@@ -21,7 +21,7 @@ struct request {
   access_type type{access_type::LOAD};
 
   uint32_t pf_metadata = 0;
-  // Provenance: which consumer injected this request, which stream
+  // Provenance: which consumer issued this request, and which producer
   // (address space) it belongs to. See origin.h.
   champsim::origin origin{};
 

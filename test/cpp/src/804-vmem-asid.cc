@@ -5,7 +5,7 @@
 #include "origin.h"
 #include "vmem.h"
 
-SCENARIO("Virtual memory keys address spaces by the origin's stream, not its consumer")
+SCENARIO("Virtual memory keys address spaces by the origin's producer, not its consumer")
 {
   GIVEN("A virtual memory")
   {
@@ -16,18 +16,18 @@ SCENARIO("Virtual memory keys address spaces by the origin's stream, not its con
 
     const champsim::page_number vaddr{0xdeadbeef};
 
-    WHEN("The same virtual page is translated under two different streams")
+    WHEN("The same virtual page is translated under two different producers")
     {
       auto [page_a, delay_a] = uut.va_to_pa(champsim::origin{0, 0}, vaddr);
       auto [page_b, delay_b] = uut.va_to_pa(champsim::origin{1, 1}, vaddr);
 
-      THEN("Each stream is its own address space: the physical pages differ")
+      THEN("Each producer is its own address space: the physical pages differ")
       {
         REQUIRE(page_a != page_b);
       }
     }
 
-    WHEN("The same virtual page is translated under the same stream from two different consumers")
+    WHEN("The same virtual page is translated under the same producer from two different consumers")
     {
       auto [page_a, delay_a] = uut.va_to_pa(champsim::origin{0, 5}, vaddr);
       auto [page_b, delay_b] = uut.va_to_pa(champsim::origin{1, 5}, vaddr);

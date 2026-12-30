@@ -95,7 +95,7 @@ struct stats_env : public champsim::modules::environment_module {
 
 } // anonymous namespace
 
-TEST_CASE("module_lifecycle::report_stats fills the report with formatted plaintext") {
+TEST_CASE("module_lifecycle::end_phase fills the report with formatted plaintext") {
   auto builder = champsim::modules::ModuleBuilder("test_core", "STATS_CORE_912");
   stats_env env_dummy(champsim::modules::ModuleBuilder{});
   auto* core = champsim::modules::core_module::create_instance(builder, &env_dummy);
@@ -115,7 +115,7 @@ TEST_CASE("module_lifecycle::report_stats fills the report with formatted plaint
   REQUIRE(report.text().front().find("core0 cumulative IPC") != std::string::npos);
 }
 
-TEST_CASE("module_lifecycle::report_stats fills the report's JSON object") {
+TEST_CASE("module_lifecycle::end_phase fills the report's JSON object") {
   auto builder = champsim::modules::ModuleBuilder("test_core_json", "STATS_CORE_912");
   stats_env env_dummy(champsim::modules::ModuleBuilder{});
   auto* core = champsim::modules::core_module::create_instance(builder, &env_dummy);
@@ -136,7 +136,7 @@ TEST_CASE("module_lifecycle::report_stats fills the report's JSON object") {
   REQUIRE(report.json_object().contains("cycles"));
 }
 
-TEST_CASE("cache module_lifecycle::report_stats produces lines tagged with the cache name") {
+TEST_CASE("cache module_lifecycle::end_phase produces lines tagged with the cache name") {
   auto builder = champsim::modules::ModuleBuilder("test_cache_912", "STATS_CACHE_912");
   stats_env env_dummy(champsim::modules::ModuleBuilder{});
   auto* cache = champsim::modules::cache_module::create_instance(builder, &env_dummy);

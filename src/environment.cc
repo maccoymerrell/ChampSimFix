@@ -117,12 +117,12 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
     std::vector<champsim::module_lifecycle*> module_lifecycles;
     for (std::size_t i = 0; i < refs.size(); ++i) {
       auto to_module_lifecycle = interface_registry::get_to_module_lifecycle(ref_ifaces[i]);
-      auto* mp = to_module_lifecycle ? to_module_lifecycle(refs[i]) : nullptr;
-      if (mp == nullptr) {
+      auto* lifecycle = to_module_lifecycle ? to_module_lifecycle(refs[i]) : nullptr;
+      if (lifecycle == nullptr) {
         fmt::print("[ENVIRONMENT] ERROR: mixed-interface @-reference array '{}' of '{}' has a member that is not a module_lifecycle\n", key, mod_name);
         std::exit(-1);
       }
-      module_lifecycles.push_back(mp);
+      module_lifecycles.push_back(lifecycle);
     }
     builder.add_raw_parameter(key, std::any{module_lifecycles});
     return;
