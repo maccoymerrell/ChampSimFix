@@ -1005,6 +1005,11 @@ void champsim::modules::cache_module::format_stats(const stats_type& stats, cham
                          champsim::print_ratio(stats.total_miss_latency_cycles, total_downstream_demands)));
   }
 
+  auto num_consumers = champsim::modules::ModuleBuilder::globals().get_parameter<std::size_t>("num_consumers", true, std::size_t{1});
+  if (!std::empty(cpus)) {
+    num_consumers = std::max(num_consumers, cpus.back() + 1);
+  }
+
   auto b = out.json();
   b.add("prefetch requested", stats.pf_requested)
       .add("prefetch issued", stats.pf_issued)
@@ -1022,7 +1027,9 @@ void champsim::modules::cache_module::format_stats(const stats_type& stats, cham
     std::vector<misses_value_type> miss_vec;
     std::vector<miss_merge_value_type> miss_merge_vec;
 
-    for (auto cpu : cpus) {
+    // One entry per consumer, at the consumer's index, as develop wrote one per CPU: a cache only
+    // one core reaches still reports a place for each of them.
+    for (std::size_t cpu = 0; cpu < num_consumers; ++cpu) {
       hit_vec.push_back(stats.hits.value_or(std::pair{type, cpu}, hits_value_type{}));
       miss_vec.push_back(stats.misses.value_or(std::pair{type, cpu}, misses_value_type{}));
       miss_merge_vec.push_back(stats.miss_merge.value_or(std::pair{type, cpu}, miss_merge_value_type{}));
