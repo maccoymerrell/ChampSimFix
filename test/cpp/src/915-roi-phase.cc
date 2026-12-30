@@ -20,7 +20,7 @@ struct phase_probe_915 : public champsim::operable {
   int ends = 0;
   phase_probe_915() : champsim::operable(champsim::chrono::picoseconds{250}) {}
   long operate() override { return 1; }
-  void begin_phase(bool warmup) override { begins.push_back(warmup); }
+  void begin_phase(bool warmup_phase) override { begins.push_back(warmup_phase); }
   void end_phase(champsim::stat_report&) override { ++ends; }
 };
 

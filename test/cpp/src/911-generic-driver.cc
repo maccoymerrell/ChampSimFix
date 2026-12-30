@@ -76,7 +76,7 @@ struct mock_core_911 : public champsim::modules::core_module {
   }
   cpu_stats get_sim_stats() const override { return {}; }
   bool producers_eof() const override { return producers_eof_; }
-  void begin_phase(bool warmup) override { phases_begun.push_back(warmup); }
+  void begin_phase(bool warmup_phase) override { phases_begun.push_back(warmup_phase); }
 };
 
 static champsim::modules::core_module::register_module<mock_core_911> mock_core_reg_911("MOCK_CORE_911");
