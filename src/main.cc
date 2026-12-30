@@ -190,6 +190,12 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     fmt::print("WARNING: option --simulation_instructions is deprecated. Use --simulation-instructions instead.\n");
   }
 
+  // A configuration that asks for $simulation_instructions takes its simulation length from -i; there is none to give it otherwise.
+  if (!simulation_given && raw_config_vars.count("simulation_instructions") != 0) {
+    fmt::print("ERROR: this configuration takes its simulation length from $simulation_instructions; pass -i\n");
+    return 1;
+  }
+
   if (simulation_given && !warmup_given) {
     // Warmup is 20% by default
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
