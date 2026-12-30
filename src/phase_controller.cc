@@ -235,6 +235,11 @@ public:
       fmt::print("ERROR: phase controller declares no phases (set \"phases\", or warmup_length/simulation_length)\n");
       std::exit(-1);
     }
+    // A phase ends when its consumers have made their progress, so a controller with none would never end one.
+    if (governed_consumers().empty()) {
+      fmt::print("ERROR: phase controller {} governs no packet consumer, so its phases could never complete\n", builder.get_name());
+      std::exit(-1);
+    }
   }
 
   status advance(long progress) override
