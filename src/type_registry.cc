@@ -5,12 +5,15 @@
 
 #include "type_registry.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <typeindex>
 #include <utility>
 #include <vector>
 #include <fmt/core.h>
@@ -74,26 +77,73 @@ std::any parse_time(const json& val)
   auto s = val.get<std::string>();
   auto [value, suffix] = parse_number_and_suffix(s);
   auto int_val = static_cast<int64_t>(std::round(value));
+  // A whole number keeps its own unit. A fraction of a unit ("0.25n") is kept in picoseconds,
+  // scaled before it is rounded, so it is not rounded away.
+  const bool whole = (static_cast<double>(int_val) == value);
+  auto in_picoseconds = [value](double picoseconds_per_unit) {
+    return champsim::chrono::picoseconds{static_cast<int64_t>(std::round(value * picoseconds_per_unit))};
+  };
   if (suffix.empty() || suffix == "p")
     return champsim::chrono::picoseconds{int_val};
   else if (suffix == "n")
-    return champsim::chrono::nanoseconds{int_val};
+    return whole ? std::any{champsim::chrono::nanoseconds{int_val}} : std::any{in_picoseconds(1e3)};
   else if (suffix == "u")
-    return champsim::chrono::microseconds{int_val};
+    return whole ? std::any{champsim::chrono::microseconds{int_val}} : std::any{in_picoseconds(1e6)};
   else if (suffix == "m")
-    return champsim::chrono::milliseconds{int_val};
+    return whole ? std::any{champsim::chrono::milliseconds{int_val}} : std::any{in_picoseconds(1e9)};
   else if (suffix == "s")
-    return champsim::chrono::seconds{int_val};
+    return whole ? std::any{champsim::chrono::seconds{int_val}} : std::any{in_picoseconds(1e12)};
   fmt::print("[TYPE_REGISTRY] ERROR: unknown time suffix '{}' in '{}'\n", suffix, s);
   std::exit(-1);
 }
+
+// A time written in one unit can be read in another when it is a whole number of that unit:
+// {"time": "1n"} is the same parameter value as {"time": "1000p"}.
+template <typename To, typename From>
+void register_duration_conversion()
+{
+  champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(To)}].push_back([](const std::any& stored) -> std::any {
+    const auto* from = std::any_cast<From>(&stored);
+    if (from == nullptr)
+      return {};
+    const auto to = std::chrono::duration_cast<To>(*from);
+    if (std::chrono::duration_cast<From>(to) != *from)
+      return {}; // not a whole number of the requested unit
+    return to;
+  });
+}
+
+template <typename... Units>
+struct duration_conversions {
+  duration_conversions()
+  {
+    auto from_each = [](auto to_tag) {
+      (register_from<typename decltype(to_tag)::type, Units>(), ...);
+    };
+    (from_each(tag<Units>{}), ...);
+  }
+
+private:
+  template <typename U>
+  struct tag {
+    using type = U;
+  };
+  template <typename To, typename From>
+  static void register_from()
+  {
+    if constexpr (!std::is_same_v<To, From>)
+      register_duration_conversion<To, From>();
+  }
+};
+const duration_conversions<champsim::chrono::picoseconds, champsim::chrono::nanoseconds, champsim::chrono::microseconds, champsim::chrono::milliseconds,
+                           champsim::chrono::seconds>
+    reg_duration_conversions;
 
 // "bytes": "2Mi"  →  champsim::data::bytes (always stored as bytes base unit)
 std::any parse_bytes(const json& val)
 {
   auto s = val.get<std::string>();
   auto [value, suffix] = parse_number_and_suffix(s);
-  auto int_val = static_cast<long long>(std::round(value));
   auto mult = lookup_multiplier(suffix,
                                 {{"Ki", 1024LL},
                                  {"Mi", 1048576LL},
@@ -104,7 +154,8 @@ std::any parse_bytes(const json& val)
                                  {"G", 1000000000LL},
                                  {"T", 1000000000000LL}},
                                 s);
-  return champsim::data::bytes{int_val * mult};
+  // Scale, then round: "1.5Ki" is 1536 bytes.
+  return champsim::data::bytes{static_cast<long long>(std::round(value * static_cast<double>(mult)))};
 }
 
 // "bits": "64"  →  champsim::data::bits
@@ -112,9 +163,8 @@ std::any parse_bits(const json& val)
 {
   auto s = val.get<std::string>();
   auto [value, suffix] = parse_number_and_suffix(s);
-  auto int_val = static_cast<unsigned long long>(std::round(value));
-  auto mult = static_cast<unsigned long long>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}}, s));
-  return champsim::data::bits{int_val * mult};
+  auto mult = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}}, s));
+  return champsim::data::bits{static_cast<unsigned long long>(std::round(value * mult))};
 }
 
 // "bandwidth": 2  →  champsim::bandwidth::maximum_type
@@ -137,8 +187,9 @@ std::any parse_access_types(const json& val)
   std::vector<access_type> result;
   for (auto& elem : val) {
     auto at = access_type_from_string(elem.get<std::string>());
-    if (at != access_type::NUM_TYPES)
-      result.push_back(at);
+    if (at == access_type::NUM_TYPES)
+      throw std::invalid_argument(fmt::format("'{}' is not an access type", elem.get<std::string>()));
+    result.push_back(at);
   }
   return result;
 }
