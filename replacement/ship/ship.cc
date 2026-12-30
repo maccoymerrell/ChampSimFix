@@ -7,10 +7,10 @@
 #include "champsim.h"
 champsim::modules::replacement::register_module<ship> ship_register("ship");
 
-// initialize replacement state. num_consumers is the number of consumers whose
-// producers in the system — published to the globals builder by the env
-// before module construction. Falls back to 1 for tests that build a
-// CACHE / ship pair directly without an env.
+// initialize replacement state. num_consumers is the number of consumers in the
+// system, published as a global by the environment before any module is
+// constructed. Falls back to 1 for tests that build a CACHE / ship pair
+// directly without an environment.
 ship::ship(champsim::modules::ModuleBuilder builder)
     : NUM_SET(builder.get_parent<champsim::modules::cache_module>()->num_sets()), NUM_WAY(builder.get_parent<champsim::modules::cache_module>()->num_ways()),
       num_consumers_(builder.get_parameter<std::size_t>("num_consumers", true, std::size_t{1})),
@@ -52,6 +52,7 @@ void ship::update_replacement_state(champsim::origin origin, long set, long way,
   // update sampler
   if (set_categorizer.get_sample_category(set) == 0) {
     auto s_idx = set / champsim::msl::get_sample_rate(NUM_SET);
+    assert(origin.cpu() < num_consumers_); // the sampler has one region per consumer
     auto s_set_begin = std::next(std::begin(sampler), s_idx * NUM_WAY + champsim::msl::get_num_samples(NUM_SET) * NUM_WAY * origin.cpu());
     auto s_set_end = std::next(s_set_begin, NUM_WAY);
 
@@ -61,7 +62,7 @@ void ship::update_replacement_state(champsim::origin origin, long set, long way,
     });
     if (match != s_set_end) {
       auto SHCT_idx = match->ip.slice_lower<32_b>().to<std::size_t>() % SHCT_PRIME;
-      SHCT[origin.cpu()][SHCT_idx] -= 1;
+      SHCT.at(origin.cpu())[SHCT_idx] -= 1;
 
       match->used = true;
     } else {
@@ -69,7 +70,7 @@ void ship::update_replacement_state(champsim::origin origin, long set, long way,
 
       if (!match->used) {
         auto SHCT_idx = match->ip.slice_lower<32_b>().to<std::size_t>() % SHCT_PRIME;
-        SHCT[origin.cpu()][SHCT_idx] += 1;
+        SHCT.at(origin.cpu())[SHCT_idx] += 1;
       }
 
       match->valid = true;
@@ -100,6 +101,6 @@ void ship::replacement_cache_fill(champsim::origin origin, long set, long way, c
   auto SHCT_idx = ip.slice_lower<32_b>().to<std::size_t>() % SHCT_PRIME;
 
   get_rrpv(set, way) = maxRRPV - 1;
-  if (SHCT[origin.cpu()][SHCT_idx].is_max())
+  if (SHCT.at(origin.cpu())[SHCT_idx].is_max())
     get_rrpv(set, way) = maxRRPV;
 }

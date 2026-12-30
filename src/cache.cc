@@ -51,13 +51,15 @@ auto CACHE::operator=(CACHE&& /*other*/) -> CACHE&
 
 CACHE::tag_lookup_type::tag_lookup_type(const request_type& req, bool local_pref, bool skip)
     : address(req.address), v_address(req.v_address), data(req.data), ip(req.ip), instr_id(req.instr_id), pf_metadata(req.pf_metadata), origin(req.origin),
-      type(req.type), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated), instr_depend_on_me(req.instr_depend_on_me)
+      type(req.type), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated), virtual_key(req.virtual_key),
+      instr_depend_on_me(req.instr_depend_on_me)
 {
 }
 
 CACHE::fill_type::fill_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued)
     : address(req.address), v_address(req.v_address), ip(req.ip), instr_id(req.instr_id), origin(req.origin), type(req.type),
-      prefetch_from_this(req.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me), to_return(req.to_return)
+      prefetch_from_this(req.prefetch_from_this), virtual_key(req.virtual_key), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me),
+      to_return(req.to_return)
 {
 }
 
@@ -105,6 +107,7 @@ auto CACHE::fill_block(fill_type fill, uint32_t metadata) -> BLOCK
   to_fill.v_address = fill.v_address;
   to_fill.data = fill.data_promise->data;
   to_fill.pf_metadata = metadata;
+  to_fill.address_space = address_space_of(fill);
 
   return to_fill;
 }
@@ -113,6 +116,14 @@ auto CACHE::matches_address(champsim::address addr) const
 {
   return [match = addr.slice_upper(OFFSET_BITS), shamt = OFFSET_BITS](const auto& entry) {
     return entry.address.slice_upper(shamt) == match;
+  };
+}
+
+template <typename T>
+auto CACHE::matches_entry(const T& entry) const
+{
+  return [matcher = matches_address(entry.address), space = address_space_of(entry)](const auto& other) {
+    return matcher(other) && address_space_of(other) == space;
   };
 }
 
@@ -126,6 +137,7 @@ champsim::address CACHE::module_address(const T& element) const
 bool CACHE::handle_fill(const fill_type& fill)
 {
   last_served_origin = fill.origin;
+  last_served_virtual_key = fill.virtual_key;
 
   // find victim
   auto [set_begin, set_end] = get_set_span(fill.address);
@@ -193,7 +205,7 @@ bool CACHE::handle_fill(const fill_type& fill)
     sim_stats.total_miss_latency_cycles += (current_time - (fill.time_enqueued + clock_period)) / clock_period;
   sim_stats.fill.increment(std::pair{fill.type, fill.origin.cpu()});
 
-  response_type response{fill.address, fill.v_address, fill.data_promise->data, metadata_thru, fill.instr_depend_on_me};
+  response_type response{fill.address, fill.v_address, fill.data_promise->data, metadata_thru, fill.instr_depend_on_me, fill.origin};
   for (auto* ret : fill.to_return) {
     ret->push_back(response);
   }
@@ -204,10 +216,11 @@ bool CACHE::handle_fill(const fill_type& fill)
 bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 {
   last_served_origin = handle_pkt.origin;
+  last_served_virtual_key = handle_pkt.virtual_key;
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
-  auto way = std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.valid && matcher(x); });
+  auto way = std::find_if(set_begin, set_end, [matcher = matches_entry(handle_pkt)](const auto& x) { return x.valid && matcher(x); });
   const auto hit = (way != set_end);
   const auto useful_prefetch = (hit && way->prefetch && !handle_pkt.prefetch_from_this);
 
@@ -230,7 +243,7 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
   if (hit) {
     sim_stats.hits.increment(std::pair{handle_pkt.type, handle_pkt.origin.cpu()});
 
-    response_type response{handle_pkt.address, handle_pkt.v_address, way->data, metadata_thru, handle_pkt.instr_depend_on_me};
+    response_type response{handle_pkt.address, handle_pkt.v_address, way->data, metadata_thru, handle_pkt.instr_depend_on_me, handle_pkt.origin};
     for (auto* ret : handle_pkt.to_return) {
       ret->push_back(response);
     }
@@ -265,6 +278,7 @@ auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::p
 
   fwd_pkt.instr_depend_on_me = handle_pkt.instr_depend_on_me;
   fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
+  fwd_pkt.virtual_key = handle_pkt.virtual_key;
 
   return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
 }
@@ -280,16 +294,17 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
   fill_type to_allocate{handle_pkt, current_time};
 
   last_served_origin = handle_pkt.origin;
+  last_served_virtual_key = handle_pkt.virtual_key;
 
   auto mshr_pkt = mshr_and_forward_packet(handle_pkt);
 
   // check mshr
-  auto fill_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
+  auto fill_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_entry(handle_pkt));
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 
   // check inflight fills
   if (fill_entry == MSHR.end()) {
-    fill_entry = std::find_if(inflight_fills.begin(), inflight_fills.end(), matches_address(handle_pkt.address));
+    fill_entry = std::find_if(inflight_fills.begin(), inflight_fills.end(), matches_entry(handle_pkt));
   }
 
   if (fill_entry != inflight_fills.end()) // miss or fill already inflight
@@ -573,6 +588,7 @@ bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint3
   pf_packet.type = access_type::PREFETCH;
   pf_packet.pf_metadata = prefetch_metadata;
   pf_packet.origin = last_served_origin;
+  pf_packet.virtual_key = last_served_virtual_key;
   pf_packet.address = pf_addr;
   pf_packet.v_address = virtual_prefetch ? pf_addr : champsim::address{};
   pf_packet.is_translated = !virtual_prefetch;
@@ -598,7 +614,11 @@ bool CACHE::prefetch_line(uint64_t /*deprecated*/, uint64_t /*deprecated*/, uint
 void CACHE::finish_packet(const response_type& packet)
 {
   // check MSHR information
-  auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
+  // A virtual key is only this response's if it comes from the same address space. A responder that
+  // does not say whose answer it carries matches on the address alone.
+  auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), [matcher = matches_address(packet.address), answered = packet.origin](const auto& entry) {
+    return matcher(entry) && (!entry.virtual_key || !answered.has_producer() || entry.origin.asid() == answered.asid());
+  });
 
   // sanity check
   if (mshr_entry == MSHR.end()) {
@@ -621,8 +641,9 @@ void CACHE::finish_packet(const response_type& packet)
 
 void CACHE::finish_translation(const response_type& packet)
 {
-  auto matches_vpage = [page_num = champsim::page_number{packet.v_address}](const auto& entry) {
-    return (champsim::page_number{entry.v_address} == page_num) && !entry.is_translated;
+  // A translation answers the entries waiting on that page in that address space.
+  auto matches_vpage = [page_num = champsim::page_number{packet.v_address}, answered = packet.origin](const auto& entry) {
+    return (champsim::page_number{entry.v_address} == page_num) && !entry.is_translated && (!answered.has_producer() || entry.origin.asid() == answered.asid());
   };
   // A physically-indexed tag check cannot begin until translation resolves the
   // physical set index, so time it from translation completion, not admission.
@@ -667,6 +688,7 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
 
     fwd_pkt.instr_depend_on_me = q_entry.instr_depend_on_me;
     fwd_pkt.is_translated = true;
+    fwd_pkt.virtual_key = true; // the address asked about is virtual: it names a page only within its address space
 
     q_entry.translate_issued = lower_translate->add_rq(fwd_pkt);
     if constexpr (champsim::debug_print) {

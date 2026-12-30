@@ -57,13 +57,13 @@ void drrip::replacement_cache_fill(champsim::origin origin, long set, long way, 
     get_rrpv(set, way) = maxRRPV - 1;
     return;
   }
-  if (PSEL[origin.cpu()].decide(set)) {
+  if (PSEL.at(origin.cpu()).decide(set)) {
     update_brrip(set, way);
   } else {
     update_srrip(set, way);
   }
   // cache miss, update bad
-  PSEL[origin.cpu()].update_bad(set);
+  PSEL.at(origin.cpu()).update_bad(set);
 }
 
 // find replacement victim

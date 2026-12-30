@@ -70,6 +70,7 @@ class CACHE : public champsim::modules::cache_module
     bool prefetch_from_this;
     bool skip_fill;
     bool is_translated;
+    bool virtual_key;
     bool translate_issued = false;
 
     champsim::chrono::clock::time_point event_cycle = champsim::chrono::clock::time_point::max();
@@ -97,6 +98,7 @@ public:
 
     access_type type;
     bool prefetch_from_this;
+    bool virtual_key;
 
     champsim::chrono::clock::time_point time_enqueued;
 
@@ -138,6 +140,16 @@ private:
   champsim::address module_address(const T& element) const;
 
   auto matches_address(champsim::address address) const;
+  // The address space that qualifies an entry's address: the origin's for a virtual key, none for a physical address.
+  template <typename T>
+  static champsim::origin::id_type address_space_of(const T& entry)
+  {
+    return entry.virtual_key ? entry.origin.asid() : champsim::origin::invalid_id;
+  }
+  static champsim::origin::id_type address_space_of(const BLOCK& entry) { return entry.address_space; }
+  // Matches entries holding the same address in the same address space as the given one.
+  template <typename T>
+  auto matches_entry(const T& entry) const;
   std::pair<fill_type, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
 
   std::deque<tag_lookup_type> internal_PQ{};
@@ -155,7 +167,9 @@ public:
   // Provenance of the most recently served packet; stamped onto prefetches
   // issued by this cache (attribution: prefetches belong to whoever touched
   // the cache last).
-  champsim::origin last_served_origin{};
+  champsim::origin last_served_origin{0, 0};
+  // Whether that packet's address was a virtual key, so a prefetch issued beside it is keyed alike.
+  bool last_served_virtual_key = false;
   std::string NAME;
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
   std::size_t PQ_SIZE;

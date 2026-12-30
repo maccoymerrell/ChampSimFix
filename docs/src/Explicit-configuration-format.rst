@@ -201,8 +201,11 @@ A core attaches its branch predictor, BTB, and one or more instruction producers
     }
 
 A core may hold more than one producer. By default each producer gets its own
-framework-assigned id (its own address space); to place several producers under one shared
-id, give them a matching ``producer_group`` label::
+framework-assigned id (its own address space): page tables, TLB entries, in-flight
+translations and store-to-load forwarding are all kept apart per address space, while
+physically addressed caches are shared. (The decoded-instruction buffer, branch predictors
+and BTB are indexed by instruction pointer alone.) To place several producers under one
+shared id, give them a matching ``producer_group`` label::
 
     "children": [
         {"name": "cpu0_bp",  "module": "branch_predictor", "model": "hashed_perceptron"},

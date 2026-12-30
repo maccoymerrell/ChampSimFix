@@ -174,7 +174,18 @@ bool O3_CPU::do_predict_branch(ooo_model_instr& arch_instr)
   return stop_fetch;
 }
 
-void O3_CPU::push_instruction(ooo_model_instr instr) { input_queue.push_back(instr); }
+void O3_CPU::push_instruction(ooo_model_instr instr)
+{
+  // An instruction that arrives without an identity is this core's own: everything it sends out must
+  // name a real consumer, and a producer id defaults to the consumer's.
+  if (!instr.origin.has_consumer()) {
+    instr.origin = instr.origin.with_consumer(static_cast<champsim::origin::id_type>(consumer_id()));
+  }
+  if (!instr.origin.has_producer()) {
+    instr.origin = instr.origin.with_producer(instr.origin.consumer());
+  }
+  input_queue.push_back(instr);
+}
 
 std::size_t O3_CPU::instructions_requested() { return IN_QUEUE_SIZE - static_cast<long>(std::size(input_queue)); }
 
@@ -510,10 +521,14 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
     q_entry->emplace(smem, instr.instr_id, instr.ip, instr.origin); // add it to the load queue
 
     // Check for forwarding
-    auto sq_it = std::max_element(std::begin(SQ), std::end(SQ), [smem](const auto& lhs, const auto& rhs) {
-      return lhs.virtual_address != smem || (rhs.virtual_address == smem && LSQ_ENTRY::program_order(lhs, rhs));
+    // A store forwards only to a load of the same address in the same address space.
+    auto same_location = [smem, asid = instr.origin.asid()](const auto& sq_entry) {
+      return sq_entry.virtual_address == smem && sq_entry.origin.asid() == asid;
+    };
+    auto sq_it = std::max_element(std::begin(SQ), std::end(SQ), [same_location](const auto& lhs, const auto& rhs) {
+      return !same_location(lhs) || (same_location(rhs) && LSQ_ENTRY::program_order(lhs, rhs));
     });
-    if (sq_it != std::end(SQ) && sq_it->virtual_address == smem) {
+    if (sq_it != std::end(SQ) && same_location(*sq_it)) {
       if (sq_it->fetch_issued) { // Store already executed
         (*q_entry)->finish(instr);
         q_entry->reset();
@@ -689,7 +704,10 @@ long O3_CPU::handle_memory_return()
   for (champsim::bandwidth l1d_bw{L1D_BANDWIDTH}; l1d_bw.has_remaining() && l1d_it != std::end(L1D_bus.lower_level->get_returned());
        l1d_bw.consume(), ++l1d_it) {
     for (auto& lq_entry : LQ) {
-      if (lq_entry.has_value() && lq_entry->fetch_issued && champsim::block_number{lq_entry->virtual_address} == champsim::block_number{l1d_it->v_address}) {
+      // The returned block satisfies the loads of that block in its own address space. A lower level that
+      // does not say whose data it returns satisfies them all.
+      if (lq_entry.has_value() && lq_entry->fetch_issued && champsim::block_number{lq_entry->virtual_address} == champsim::block_number{l1d_it->v_address}
+          && (!l1d_it->origin.has_producer() || lq_entry->origin.asid() == l1d_it->origin.asid())) {
         lq_entry->finish(std::begin(ROB), std::end(ROB));
         lq_entry.reset();
         ++progress;
