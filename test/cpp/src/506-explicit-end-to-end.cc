@@ -94,7 +94,7 @@ champsim::modules::environment_module* make_env(const std::string& name, const j
   builder.add_parameter("cli_args",
                         json{{"trace0", trace.string()}, {"warmup_instructions", t506_warmup}, {"simulation_instructions", t506_simulation}, {"cloudsuite", false}});
   builder.add_parameter("cloudsuite", false);
-  builder.add_parameter("repeat", true); // a simulation length was given: the trace repeats until it is reached
+  builder.add_parameter("repeat", true); // what main passes when -i is given; the fixture's producer repeats by its own default
   return champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
 }
 

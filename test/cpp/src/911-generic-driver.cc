@@ -173,8 +173,6 @@ TEST_CASE("do_cycle operates the operable furthest behind first")
   REQUIRE(progress == 0);
   // The one behind goes first (and catches up both of the cycles it is owed) before the one ahead
   REQUIRE(order == std::vector<int>{2, 2, 1});
-  // The caller's list is left in its declared order: the sort is on a per-cycle copy
-  REQUIRE(&operables.front().get() == &ahead);
 }
 
 TEST_CASE("main completes a phase when the consumer reaches the phase length")

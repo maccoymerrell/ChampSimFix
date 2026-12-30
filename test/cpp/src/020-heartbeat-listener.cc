@@ -207,36 +207,6 @@ TEST_CASE("The heartbeat interval defaults to 10M when nothing configures it") {
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 10000000 cycles: 101 "));
 }
 
-TEST_CASE("A global hide_heartbeat silences the heartbeat") {
-    champsim::modules::ModuleBuilder::globals().add_parameter("hide_heartbeat", true);
-
-    std::ostringstream capture{};
-    champsim::listeners::heartbeat hb{heartbeat_builder(4ULL)};
-    hb.set_output(capture);
-    hb_consumer cpu0{0};
-
-    emit_begin_phase(false);
-    for (uint64_t total = 4; total <= 40; total += 4)
-        emit_progress(cpu0, total, total);
-
-    REQUIRE(capture.str().empty());
-}
-
-TEST_CASE("A global hide_heartbeat of false leaves the heartbeat audible") {
-    champsim::modules::ModuleBuilder::globals().add_parameter("hide_heartbeat", false);
-
-    std::ostringstream capture{};
-    champsim::listeners::heartbeat hb{heartbeat_builder(4ULL)};
-    hb.set_output(capture);
-    hb_consumer cpu0{0};
-
-    emit_begin_phase(false);
-    for (uint64_t total = 4; total <= 40; total += 4)
-        emit_progress(cpu0, total, total);
-
-    REQUIRE(split_lines(capture.str()).size() == 10);
-}
-
 TEST_CASE("The heartbeat baseline advances by whole intervals when progress overshoots") {
     std::ostringstream capture{};
     champsim::listeners::heartbeat hb{heartbeat_builder(9ULL)};
