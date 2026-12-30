@@ -134,8 +134,10 @@ std::vector<std::string> parse_module_list(const json& j, const std::string& key
   return {default_val};
 }
 
-// Helper: extract per-model param maps (model name -> ModuleBuilder) from a nested module
-// spec (string, {"model": ..., ...}, or an array of those).
+// Helper: extract per-module parameter maps from a nested module spec
+// Supports: "prefetcher": "no", "prefetcher": {"model": "ip_stride", "degree": 4},
+//           "prefetcher": ["no", {"model": "ip_stride", "degree": 4}]
+// Returns map from model name -> ModuleBuilder containing per-model params
 using param_map_type = ModuleBuilder::module_builder_map_type;
 param_map_type parse_module_params(const json& j, const std::string& key)
 {
@@ -176,8 +178,10 @@ param_map_type parse_module_params(const json& j, const std::string& key)
   return result;
 }
 
-// Helper: forward JSON scalars to a ModuleBuilder (ints as int64_t, objects/arrays as raw
-// json); renames maps JSON key names to builder parameter names.
+// Helper: forward all JSON scalar values to a ModuleBuilder.
+// For ints: stored as int64_t (numeric_any_cast handles conversion to uint32_t, size_t, etc.)
+// For objects/arrays: stored as json (useful for nested module specs)
+// renames maps JSON key names to builder parameter names.
 void add_json_params(ModuleBuilder& builder, const json& j, const std::map<std::string, std::string>& renames = {})
 {
   for (auto& [key, val] : j.items()) {
@@ -308,7 +312,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
 
   // Parse cores from JSON
   auto cpu_json_array = config.value("ooo_cpu", json::array({json::object()}));
-  // Fill to num_cores by repeat-each-element then truncate (CT-style): [A, B] n=4 -> [A, A, B, B].
+  // Duplicate to fill num_cores: CT uses repeat-each-element, then truncate
+  // e.g. [A, B] with num_cores=4 → [A, A, B, B], not [A, B, A, B]
   {
     auto originals = cpu_json_array;
     auto n = originals.size();
@@ -481,7 +486,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     ptw_cfgs.push_back(pc);
   }
 
-  // Fixed cache build order matching the generated code: LLC, then per-core DTLB, ITLB, L1D, L1I, L2C, STLB.
+  // Determine the order caches will be built - we use a fixed order matching the generated code:
+  // LLC, then per-core: DTLB, ITLB, L1D, L1I, L2C, STLB
   std::vector<std::string> cache_build_order;
   cache_build_order.push_back("LLC");
   for (auto& cc : core_cfgs) {
@@ -493,8 +499,11 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     cache_build_order.push_back(cc.stlb_name);
   }
 
-  // Build (lower_name, upper_name) pairs for channels, in generated-code order:
-  // PTWs, caches (+ lower_translate if present), then core L1I/L1D.
+  // Build the upper-level pairs (lower_name, upper_name) for channel construction
+  // This follows the same order as the generated code:
+  // For PTWs: (lower_level, ptw_name)
+  // For caches: (lower_level, cache_name), (lower_translate, cache_name) if present
+  // For cores: (L1I, core_name), (L1D, core_name)
   std::vector<ul_pair> ul_pairs;
 
   // PTW lower levels
@@ -571,7 +580,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
         }
       }
       if (!is_ptw && pair.lower_name == "DRAM") {
-        // CT always uses infinite queue sizes for the DRAM channel, ignoring physical_memory rq/wq/pq.
+        // CT always uses infinite queue sizes for the DRAM channel, regardless of
+        // what rq_size/wq_size/pq_size are set to in physical_memory config.
         rq_size = std::numeric_limits<std::size_t>::max();
         wq_size = std::numeric_limits<std::size_t>::max();
         pq_size = std::numeric_limits<std::size_t>::max();
@@ -650,7 +660,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   // ====== Build vmem ======
   json vmem_json = config.value("virtual_memory", json::object());
   {
-    // minor_fault_penalty is absolute ns (vmem has no clock); convert ns -> ps (* 1000).
+    // minor_fault_penalty is an absolute time in nanoseconds (vmem has no clock).
+    // Convert ns -> ps (* 1000) for internal chrono representation.
     int64_t minor_fault_ns = vmem_json.value("minor_fault_penalty", 200);
 
     auto vmem_builder = ModuleBuilder{"VMEM", "DEFAULT_VMEM", champsim::defaults::default_vmem()};
@@ -661,7 +672,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
         .add_parameter("minor_fault_penalty", champsim::chrono::picoseconds{minor_fault_ns * 1000})
         .add_parameter("dram", DRAM);
 
-    // CT: boolean false = no shuffle; any integer (even 0) = seed. Disable only on explicit boolean false.
+    // CT treats boolean false as "no shuffle" and any integer (even 0) as a seed value.
+    // Only disable shuffling when the JSON value is explicitly boolean false.
     bool no_shuffle = vmem_json.contains("randomization") && vmem_json["randomization"].is_boolean() && vmem_json["randomization"].get<bool>() == false;
     auto randomization_int = vmem_json.value("randomization", 1);
     vmem_builder.add_parameter("randomization_seed",
@@ -718,7 +730,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     cache_builder.add_parameter("upper_levels", cache_ul_channels);
     cache_builder.add_parameter("offset_bits", champsim::data::bits{cc.is_tlb ? log2_page_size : log2_block_size});
 
-    // Rebuild prefetcher/replacement submodules from JSON/defaults (clear defaults' first).
+    // Module lists and nested params from JSON → structured submodules
+    // Clear defaults' submodules first since we always rebuild from JSON/defaults
     {
       cache_builder.clear_submodules("prefetcher");
       auto pref_models = parse_module_list(cc.config, "prefetcher", "no");
@@ -818,7 +831,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       cache_builder.add_parameter("match_offset_bits", true);
 
     // ====== CT-compatible derived defaults ======
-    // When values aren't explicit in JSON, derive from geometry using the CT config formulas.
+    // When values aren't explicitly set in JSON, derive them from geometry
+    // using the same formulas as the CT config system.
     {
       // Step 1: Scale num_sets by upper level count (if not explicit)
       auto ul_indices = find_upper_indices(cc.name);
@@ -867,7 +881,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
 
       auto final_fill_bw = cache_builder.get_parameter<champsim::bandwidth::maximum_type>("max_fill_bandwidth");
 
-      // Step 4: Derive MSHR size from geometry if not explicit (CT sets explicit mshr_size only for DTLB).
+      // Step 4: Derive MSHR size from geometry if not explicit in JSON or defaults
+      // CT only sets explicit mshr_size for DTLB; all other caches use the formula
       if (!cc.config.contains("mshr_size") && cc.defaults_builder.get_parameters().count("mshr_size") == 0) {
         uint32_t derived_mshr = std::max(
             1u, static_cast<uint32_t>((static_cast<uint64_t>(final_sets) * final_fill * static_cast<uint64_t>(champsim::to_underlying(final_fill_bw))) >> 4));
@@ -961,7 +976,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     json_bandwidth_or_wrapped(core_builder, dib_json, "inorder_width", "dib_inorder_width");
     json_bandwidth_or_wrapped(core_builder, dib_json, "dib_inorder_width", "dib_inorder_width");
 
-    // Also accept dib_-prefixed DIB params in each core config; these override the legacy "DIB" object.
+    // Also accept DIB parameters directly in each core config when they use the "dib_" prefix.
+    // These override values from the legacy "DIB" object when both are present.
     json_bandwidth_or_wrapped(core_builder, cc.config, "dib_inorder_width", "dib_inorder_width");
 
     builder_params_[cc.name] = core_builder;
@@ -970,8 +986,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     cores.push_back(module_base<core_module, environment_module>::create_instance(core_builder, this));
   }
 
-  // Deadlock threshold: CT hardcodes 500,000; scale by the slowest/fastest operable frequency
-  // ratio so wide frequency spreads (6 GHz CPU + 800 MHz DRAM MC) don't false-trigger.
+  // Deadlock threshold: CT uses a hardcoded 500,000.  We scale by the ratio of
+  // the slowest to fastest operable frequency so that configs with extreme
+  // frequency spreads (e.g. 6 GHz CPU + 800 MHz DRAM MC) don't false-trigger.
   {
     int max_freq = 0, min_freq = std::numeric_limits<int>::max();
     for (auto& cc : core_cfgs) {
@@ -996,7 +1013,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     deadlock_cycles_ = static_cast<int>(std::min(ratio * 500000, int64_t{std::numeric_limits<int>::max()}));
   }
 
-  // Populate generic storage; order must match CT: cores -> caches -> PTWs -> DRAM (channels/vmem non-operable).
+  // Populate generic storage from local variables
+  // Order must match CT: cores → caches → PTWs → DRAM (channels/vmem are non-operable)
   for (auto* c : cores) {
     modules_by_type_["core"].push_back(c);
     module_order_.emplace_back(c->NAME, "core");

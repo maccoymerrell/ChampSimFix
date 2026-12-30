@@ -307,7 +307,8 @@ long DRAM_CHANNEL::populate_dbus()
                                             [](const auto& lhs, const auto& rhs) { return lhs.valid && (!rhs.valid || lhs.ready_time < rhs.ready_time); });
   if (iter_next_process->valid && iter_next_process->ready_time <= current_time) {
     if (active_request == std::end(bank_request) && dbus_cycle_available <= current_time) {
-      // Bus available: put this request on the data bus
+      // Bus is available
+      // Put this request on the data bus
 
       auto op_bankgroup = bankgroup_request_index(iter_next_process->pkt->value().address);
       auto bankgroup_ready_time = bankgroup_readytime[op_bankgroup];
@@ -368,7 +369,8 @@ std::size_t DRAM_CHANNEL::bankgroup_request_index(champsim::address addr) const
 // Look for queued packets that have not been scheduled
 DRAM_CHANNEL::queue_type::iterator DRAM_CHANNEL::schedule_packet()
 {
-  // prioritize packets that are ready to execute with a free bank
+  // Look for queued packets that have not been scheduled
+  // prioritize packets that are ready to execute, bank is free
   auto next_schedule = [this](const auto& lhs, const auto& rhs) {
     if (!(rhs.has_value() && !rhs.value().scheduled)) {
       return true;

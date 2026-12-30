@@ -16,8 +16,6 @@ drrip::drrip(champsim::modules::ModuleBuilder builder)
 {
 }
 
-void drrip::initialize_replacement() {}
-
 unsigned& drrip::get_rrpv(long set, long way) { return rrpv.at(static_cast<std::size_t>(set * NUM_WAY + way)); }
 
 void drrip::update_brrip(long set, long way)

@@ -21,8 +21,6 @@ ship::ship(champsim::modules::ModuleBuilder builder)
   std::generate_n(std::back_inserter(SHCT), num_consumers_, []() -> typename decltype(SHCT)::value_type { return {}; });
 }
 
-void ship::initialize_replacement() {}
-
 int& ship::get_rrpv(long set, long way) { return rrpv_values.at(static_cast<std::size_t>(set * NUM_WAY + way)); }
 
 // find replacement victim

@@ -893,7 +893,6 @@ void LSQ_ENTRY::finish(ooo_model_instr& rob_entry) const
 
 bool CacheBus::issue_read(request_type data_packet)
 {
-
   data_packet.address = data_packet.v_address;
   data_packet.is_translated = false;
   data_packet.type = access_type::LOAD;
