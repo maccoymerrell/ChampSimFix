@@ -95,7 +95,9 @@ with the execution-driven feedback hooks (``retire_instruction``, ``squash_instr
 * ``trace_file`` (string) — path to the trace
 * ``producer_group`` (optional string) — sharing label: producers with the same label share
   one producer id; unlabeled producers each get their own
-* ``cloudsuite``, ``repeat`` (optional booleans)
+* ``cloudsuite``, ``repeat`` (optional booleans) — give them ``"$cloudsuite"`` and ``"$repeat"``
+  to follow the command line as the legacy format does: ``-c`` selects the cloudsuite format,
+  and a trace repeats exactly when ``-i`` is given
 
 Producers are declared as ``children`` of their consumer and are bound to it after
 construction.
