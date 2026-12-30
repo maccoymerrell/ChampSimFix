@@ -30,6 +30,7 @@ VirtualMemory::VirtualMemory(champsim::modules::ModuleBuilder builder)
       dram(builder.get_parameter<champsim::modules::memory_controller_module*>("dram")),
       minor_fault_penalty(builder.get_parameter<champsim::chrono::clock::duration>("minor_fault_penalty")),
       pt_levels(builder.get_parameter<std::size_t>("page_table_levels")), pte_page_size(builder.get_parameter<champsim::data::bytes>("page_table_page_size")),
+      free_frames(all_frames()),
       next_pte_page(
           champsim::dynamic_extent{champsim::data::bits{LOG2_PAGE_SIZE}, champsim::data::bits{champsim::lg2(champsim::data::bytes{pte_page_size}.count())}}, 0)
 {
@@ -45,27 +46,16 @@ VirtualMemory::VirtualMemory(champsim::modules::ModuleBuilder builder)
   if (required_bits > champsim::data::bits{champsim::lg2(dram->size().count())}) {
     fmt::print("[VMEM] WARNING: physical memory size is smaller than virtual memory size.\n"); // LCOV_EXCL_LINE
   }
-  populate_pages();
-  shuffle_pages();
 }
 
-void VirtualMemory::populate_pages()
+// All of the physical memory, except for the lowest 1 MiB
+champsim::buddy_allocator VirtualMemory::all_frames() const
 {
   assert(dram->size() > 1_MiB);
-  ppage_free_list.resize(((dram->size() - 1_MiB) / PAGE_SIZE).count());
-  assert(ppage_free_list.size() != 0);
-  champsim::page_number base_address =
-      champsim::page_number{champsim::lowest_address_for_size(std::max<champsim::data::mebibytes>(champsim::data::bytes{PAGE_SIZE}, 1_MiB))};
-  for (auto it = ppage_free_list.begin(); it != ppage_free_list.end(); it++) {
-    *it = base_address;
-    base_address++;
-  }
-}
-
-void VirtualMemory::shuffle_pages()
-{
-  if (randomization_seed.has_value())
-    std::shuffle(ppage_free_list.begin(), ppage_free_list.end(), std::mt19937_64{randomization_seed.value()});
+  const auto num_pages = ((dram->size() - 1_MiB) / PAGE_SIZE).count();
+  assert(num_pages != 0);
+  const champsim::page_number begin{champsim::lowest_address_for_size(std::max<champsim::data::mebibytes>(champsim::data::bytes{PAGE_SIZE}, 1_MiB))};
+  return {begin, begin + num_pages, randomization_seed};
 }
 
 champsim::dynamic_extent VirtualMemory::extent(std::size_t level) const
@@ -81,31 +71,26 @@ uint64_t VirtualMemory::get_offset(champsim::address vaddr, std::size_t level) c
 
 uint64_t VirtualMemory::get_offset(champsim::page_number vaddr, std::size_t level) const { return get_offset(champsim::address{vaddr}, level); }
 
-champsim::page_number VirtualMemory::ppage_front() const
+// Level 0 is for the pages of the program, and the others are for the page table
+champsim::page_number VirtualMemory::allocate_page(uint32_t cpu_num, std::size_t level, uint64_t index)
 {
-  assert(available_ppages() > 0);
-  return ppage_free_list.front();
-}
-
-void VirtualMemory::ppage_pop()
-{
-  ppage_free_list.pop_front();
+  const auto page = free_frames.allocate(0, (uint64_t{level} << 60) | (uint64_t{cpu_num} << 52) | index).value();
   if (available_ppages() == 0) {
     fmt::print("[VMEM] WARNING: Out of physical memory, freeing ppages\n");
-    populate_pages();
-    shuffle_pages();
+    free_frames = all_frames();
   }
+  return page;
 }
 
-std::size_t VirtualMemory::available_ppages() const { return (ppage_free_list.size()); }
+std::size_t VirtualMemory::available_ppages() const { return free_frames.available_pages(); }
 
 std::pair<champsim::page_number, champsim::chrono::clock::duration> VirtualMemory::va_to_pa(uint32_t cpu_num, champsim::page_number vaddr)
 {
-  auto [ppage, fault] = vpage_to_ppage_map.try_emplace({cpu_num, champsim::page_number{vaddr}}, ppage_front());
+  auto [ppage, fault] = vpage_to_ppage_map.try_emplace({cpu_num, champsim::page_number{vaddr}});
 
   // this vpage doesn't yet have a ppage mapping
   if (fault) {
-    ppage_pop();
+    ppage->second = allocate_page(cpu_num, 0, vaddr.to<uint64_t>());
   }
 
   auto penalty = fault ? minor_fault_penalty : champsim::chrono::clock::duration::zero();
@@ -119,17 +104,16 @@ std::pair<champsim::page_number, champsim::chrono::clock::duration> VirtualMemor
 
 std::pair<champsim::address, champsim::chrono::clock::duration> VirtualMemory::get_pte_pa(uint32_t cpu_num, champsim::page_number vaddr, std::size_t level)
 {
-  champsim::dynamic_extent pte_table_entry_extent{champsim::address::bits, shamt(level + 1)};
-  auto [ppage, fault] =
-      page_table.try_emplace({cpu_num, level, champsim::address_slice{pte_table_entry_extent, vaddr}}, champsim::splice(active_pte_page, next_pte_page));
+  const champsim::address_slice table{champsim::dynamic_extent{champsim::address::bits, shamt(level + 1)}, vaddr};
+  auto [ppage, fault] = page_table.try_emplace({cpu_num, level, table});
 
   // this PTE doesn't yet have a mapping
   if (fault) {
-    next_pte_page++;
     if (champsim::page_offset{next_pte_page} == champsim::page_offset{0}) {
-      active_pte_page = ppage_front();
-      ppage_pop();
+      active_pte_page = allocate_page(cpu_num, level, table.to<uint64_t>());
     }
+    ppage->second = champsim::address{champsim::splice(active_pte_page, next_pte_page)};
+    next_pte_page++;
   }
 
   auto offset = get_offset(vaddr, level);

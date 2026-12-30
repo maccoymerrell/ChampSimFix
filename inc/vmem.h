@@ -18,12 +18,11 @@
 #define VMEM_H
 
 #include <cstdint>
-#include <deque>
 #include <map>
 #include <optional>
-#include <random>
 
 #include "address.h"
+#include "buddy_allocator.h"
 #include "champsim.h"
 #include "chrono.h"
 #include "modules.h"
@@ -46,18 +45,15 @@ public:
   const pte_entry pte_page_size; // Size of a PTE page
 
 private:
-  std::deque<champsim::page_number> ppage_free_list;
+  champsim::buddy_allocator free_frames;
   champsim::page_number active_pte_page{};
   champsim::address_slice<champsim::dynamic_extent> next_pte_page;
 
   // champsim::page_number next_ppage;
   // champsim::page_number last_ppage;
 
-  [[nodiscard]] champsim::page_number ppage_front() const;
-  void ppage_pop();
-
-  void shuffle_pages();
-  void populate_pages();
+  [[nodiscard]] champsim::buddy_allocator all_frames() const;
+  champsim::page_number allocate_page(uint32_t cpu_num, std::size_t level, uint64_t index);
 
 public:
   /**
