@@ -26,7 +26,7 @@ SCENARIO("The ip_stride prefetcher issues prefetches when the IP matches")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Create a test packet

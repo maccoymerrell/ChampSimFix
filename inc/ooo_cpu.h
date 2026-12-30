@@ -181,7 +181,7 @@ public:
 
   void initialize() final;
   long operate() final;
-  void begin_phase(bool warmup_phase) override;
+  void begin_phase(bool warmup) override;
   void end_phase(champsim::stat_report& out) override;
 
 private:

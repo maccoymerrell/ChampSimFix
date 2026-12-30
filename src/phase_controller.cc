@@ -65,7 +65,7 @@ phase_controller::phase_controller(environment_module* env, std::vector<champsim
 void phase_controller::begin_phase_on_modules(const champsim::phase_info& phase) const
 {
   for (auto* lifecycle : governed_) {
-    lifecycle->begin_phase(phase.is_warmup);
+    lifecycle->_begin_phase(phase.is_warmup);
   }
   champsim::hooks::phase_begin.emit(phase);
 }

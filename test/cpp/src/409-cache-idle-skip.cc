@@ -55,7 +55,7 @@ SCENARIO("An idle cache skips its simulation but still ticks its prefetchers eve
     REQUIRE(pref != nullptr);
 
     uut.initialize();
-    uut.begin_phase(false);
+    uut._begin_phase(false);
 
     WHEN("The cache runs 100 cycles through the orchestrator path with empty queues")
     {
@@ -101,7 +101,7 @@ int cycles_to_serve_after_idle(bool with_skip)
   std::array<champsim::operable*, 3> elements{{&uut, &mock_ll, &mock_ul}};
   for (auto* elem : elements) {
     elem->initialize();
-    elem->begin_phase(false);
+    elem->_begin_phase(false);
   }
 
   // Let the cache idle (and skip, when enabled) before the request arrives.

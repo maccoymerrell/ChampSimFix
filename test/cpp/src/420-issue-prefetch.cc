@@ -58,7 +58,7 @@ SCENARIO("A prefetch can be issued") {
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     THEN("The number of prefetches is zero")

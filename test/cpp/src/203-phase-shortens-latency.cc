@@ -37,12 +37,12 @@ std::vector<std::pair<int, champsim::address>> arrivals_when_warmup_follows(unsi
   };
 
   // An elder load enters during a measured phase and takes the full latencies...
-  uut.begin_phase(false);
+  uut._begin_phase(false);
   dispatch_load(1, champsim::address{2000}, champsim::address{0xaaaa0000});
   run(measured_cycles);
 
   // ...then a warmup phase begins, where latencies are zero, and a younger load follows it.
-  uut.begin_phase(true);
+  uut._begin_phase(true);
   dispatch_load(2, champsim::address{2004}, champsim::address{0xbbbb0000});
   run(30);
 

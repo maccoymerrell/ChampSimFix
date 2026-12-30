@@ -102,7 +102,7 @@ struct real_core_913 {
     return b;
   }
 
-  real_core_913(const std::string& name, std::size_t num_producers) : uut(builder(name, num_producers, mock_L1I, mock_L1D)) { uut.begin_phase(false); }
+  real_core_913(const std::string& name, std::size_t num_producers) : uut(builder(name, num_producers, mock_L1I, mock_L1D)) { uut._begin_phase(false); }
 
   mock_producer_913& producer(std::size_t i) { return dynamic_cast<mock_producer_913&>(*uut.instruction_producer_pimpl.at(i)); }
 

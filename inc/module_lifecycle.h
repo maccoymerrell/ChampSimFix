@@ -39,6 +39,16 @@ struct module_lifecycle {
   virtual void begin_phase(bool /*warmup*/) {}
   virtual void end_phase(stat_report& /*out*/) {}
 
+  // Enter a phase: note whether it is a warmup phase, then run the module's begin_phase() hook.
+  // Whatever drives the phases calls this, as it calls _operate() to tick an operable; the module
+  // reads the flag through is_warmup() and has no way to set it.
+  void _begin_phase(bool warmup)
+  {
+    warmup_ = warmup;
+    begin_phase(warmup);
+  }
+  [[nodiscard]] bool is_warmup() const { return warmup_; }
+
   // Stat identity (interface / model / instance name), stamped once at construction. It lets a phase
   // controller collect its governed modules' stats directly, without re-discovering them by interface.
   void set_stat_identity(std::string interface_name, std::string model, std::string name)
@@ -52,6 +62,7 @@ struct module_lifecycle {
   [[nodiscard]] const std::string& stat_name() const { return stat_name_; }
 
 private:
+  bool warmup_ = true;
   std::string stat_interface_;
   std::string stat_model_;
   std::string stat_name_;

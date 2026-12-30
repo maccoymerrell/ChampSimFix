@@ -16,7 +16,7 @@ SCENARIO("An instruction that hits the DIB does not fetch from the L1I while it 
     O3_CPU uut{champsim::modules::ModuleBuilder{"t152_core", "DEFAULT_CORE", test_core_defaults("t152_core_producer")}
                    .add_parameter("fetch_queues", static_cast<champsim::modules::channel_module*>(&mock_L1I.queues))
                    .add_parameter("data_queues", static_cast<champsim::modules::channel_module*>(&mock_L1D.queues))};
-    uut.begin_phase(false);
+    uut._begin_phase(false);
 
     std::array<champsim::operable*, 3> elements{{&uut, &mock_L1I, &mock_L1D}};
     auto run = [&](int cycles) {

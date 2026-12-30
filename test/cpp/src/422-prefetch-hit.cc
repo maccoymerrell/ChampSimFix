@@ -23,7 +23,7 @@ SCENARIO("A prefetch can hit the cache")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     decltype(mock_ul)::request_type seed;
@@ -71,7 +71,7 @@ SCENARIO("A prefetch not intended to fill this level that would hit the cache is
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     decltype(mock_ul)::request_type seed;

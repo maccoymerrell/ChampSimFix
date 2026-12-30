@@ -30,7 +30,7 @@ std::size_t run_stride_test(do_nothing_MRC& mock_ll, to_rq_MRP& mock_ul, CACHE& 
 
   for (auto elem : elements) {
     elem->initialize();
-    elem->begin_phase(false);
+    elem->_begin_phase(false);
   }
 
   static uint64_t id = 1;

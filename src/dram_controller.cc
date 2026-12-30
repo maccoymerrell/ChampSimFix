@@ -161,7 +161,7 @@ long DRAM_CHANNEL::operate()
 {
   long progress{0};
 
-  if (warmup) {
+  if (is_warmup()) {
     if (rq_occupancy_ct > 0) {
       for (auto& entry : RQ) {
         if (entry.has_value()) {
@@ -480,15 +480,14 @@ void MEMORY_CONTROLLER::initialize()
 
 void DRAM_CHANNEL::initialize() {}
 
-void MEMORY_CONTROLLER::begin_phase(bool warmup_phase)
+void MEMORY_CONTROLLER::begin_phase(bool warmup)
 {
-  warmup = warmup_phase;
   std::size_t chan_idx = 0;
   for (auto& chan : channels) {
     DRAM_CHANNEL::stats_type new_stats;
     new_stats.name = "Channel " + std::to_string(chan_idx++);
     chan.sim_stats = new_stats;
-    chan.warmup = warmup_phase;
+    chan._begin_phase(warmup);
   }
 
   for (auto* ul : queues) {

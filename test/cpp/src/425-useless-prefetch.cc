@@ -27,7 +27,7 @@ SCENARIO("A cache increments the useless prefetch count when it evicts an unhit 
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Run the uut for a few cycles

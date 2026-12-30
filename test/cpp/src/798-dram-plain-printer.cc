@@ -153,7 +153,7 @@ TEST_CASE("The memory controller's end_phase reports every channel under a DRAM 
 {
   MEMORY_CONTROLLER uut{
       champsim::modules::ModuleBuilder{"t798_uut", "DRAM", champsim::defaults::default_memory_controller()}.add_parameter("channels", std::size_t{2})};
-  uut.begin_phase(false);
+  uut._begin_phase(false);
 
   // What the second channel counted during the phase
   uut.channels.at(1).sim_stats.RQ_ROW_BUFFER_HIT = 7;
@@ -192,7 +192,7 @@ TEST_CASE("The memory controller's end_phase reports every channel under a DRAM 
   REQUIRE(json.at("channel 1").at("WQ ROW_BUFFER_MISS") == 0);
 
   // A new phase starts every channel's counters afresh
-  uut.begin_phase(false);
+  uut._begin_phase(false);
   champsim::stat_report next_report;
   uut.end_phase(next_report);
   REQUIRE(next_report.text().at(11) == "Channel 1 RQ ROW_BUFFER_HIT:          0");

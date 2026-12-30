@@ -40,7 +40,7 @@ struct merge_testbed {
   {
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     issue_type(seed_ul, type);
