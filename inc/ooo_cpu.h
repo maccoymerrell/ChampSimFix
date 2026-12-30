@@ -140,14 +140,8 @@ public:
 
   void initialize() final;
   long operate() final;
-  void begin_phase(bool warmup) override;
+  void begin_phase(bool warmup_phase) override;
   void end_phase(champsim::stat_report& out) override;
-
-private:
-  bool warmup_ = true;
-
-public:
-  bool is_warmup() const { return warmup_; }
 
   void push_instruction(ooo_model_instr instr) final;
   std::size_t instructions_requested() final;

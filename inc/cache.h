@@ -193,16 +193,9 @@ public:
   long operate() final;
   long poll_cycle() final;
   void initialize() final;
-  void begin_phase(bool warmup) override;
+  void begin_phase(bool warmup_phase) override;
   void end_phase(champsim::stat_report& out) override;
   void end_simulation() final;
-
-private:
-  // Snapshot of the warmup flag for the current phase.
-  bool warmup_ = true;
-
-public:
-  bool is_warmup() const { return warmup_; }
 
   [[deprecated]] std::size_t get_occupancy(uint8_t queue_type, champsim::address address) const;
   [[deprecated]] std::size_t get_size(uint8_t queue_type, champsim::address address) const;
