@@ -143,8 +143,9 @@ Key Public Methods
 Lifecycle hooks
 ^^^^^^^^^^^^^^^^^^
 
-``initialize()``, ``begin_phase()``, ``end_phase()``
-    Called by the simulation framework at appropriate lifecycle points.
+``initialize()``, ``begin_phase(bool warmup)``, ``end_phase(stat_report&)``
+    Called by the simulation framework at appropriate lifecycle points. ``end_phase`` writes the
+    phase's statistics into the report it is given.
 
 ``operate()``
     Main per-cycle function that drives all pipeline stages.
@@ -152,11 +153,11 @@ Lifecycle hooks
 Statistics
 ^^^^^^^^^^^^
 
-``sim_instr()`` / ``sim_cycle()`` / ``roi_instr()`` / ``roi_cycle()``
-    Return instruction and cycle counts for simulation and region-of-interest phases.
+``sim_instr()`` / ``sim_cycle()``
+    Return instruction and cycle counts for the current phase.
 
-``get_sim_stats()`` / ``get_roi_stats()``
-    Return full performance counter structures.
+``get_sim_stats()``
+    Return the current phase's full performance counter structure.
 
 --------------------------------------
 Module Interface Hooks

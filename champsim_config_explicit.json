@@ -19,12 +19,13 @@
       "match_offset_bits": true
     },
     {
+      "_comment": "The channel into the memory controller is unbounded (the largest value there is); the controller's own queues are the limit.",
       "name": "LLC_DRAM_channel",
       "module": "channel",
       "model": "DEFAULT_CHANNEL",
-      "rq_size": 64,
-      "wq_size": 64,
-      "pq_size": 64,
+      "rq_size": 18446744073709551615,
+      "wq_size": 18446744073709551615,
+      "pq_size": 18446744073709551615,
       "offset_bits": {"bits": "6"},
       "match_offset_bits": false
     },
@@ -236,7 +237,7 @@
       "max_tag_bandwidth": {"bandwidth": 2},
       "max_fill_bandwidth": {"bandwidth": 2},
       "prefetch_as_load": false,
-      "match_offset_bits": false,
+      "match_offset_bits": true,
       "virtual_prefetch": false,
       "pref_activate_mask": {"access_types": ["LOAD", "PREFETCH"]},
       "upper_levels": ["@cpu0_L1D_cpu0_DTLB_channel"],
@@ -264,7 +265,7 @@
       "max_tag_bandwidth": {"bandwidth": 2},
       "max_fill_bandwidth": {"bandwidth": 2},
       "prefetch_as_load": false,
-      "match_offset_bits": false,
+      "match_offset_bits": true,
       "virtual_prefetch": true,
       "pref_activate_mask": {"access_types": ["LOAD", "PREFETCH"]},
       "upper_levels": ["@cpu0_L1I_cpu0_ITLB_channel"],
@@ -355,7 +356,7 @@
       "lower_level": "@cpu0_L2C_LLC_channel",
       "lower_translate": "@cpu0_L2C_cpu0_STLB_channel",
       "children": [
-        {"name": "cpu0_L2C_prefetcher", "module": "prefetcher", "model": "ip_stride", "degree": 4},
+        {"name": "cpu0_L2C_prefetcher", "module": "prefetcher", "model": "spp_dev"},
         {"name": "cpu0_L2C_replacement", "module": "replacement", "model": "lru"}
       ]
     },
@@ -437,8 +438,9 @@
       "frequency": "$heartbeat_frequency"
     },
     {
-      "_comment": "Phase controller: drives warmup + simulation from CLI -w/-i via $vars; omit deadlock_cycles to inherit the environment's dynamic threshold.",
+      "_comment": "Phase controller: drives warmup + simulation from CLI -w/-i via $vars; deadlock_cycles is the legacy default's threshold (omit it to inherit the environment's own estimate).",
       "name": "phase_controller", "module": "phase_controller", "model": "PHASE_CONTROLLER",
+      "deadlock_cycles": 1000000,
       "warmup_length": "$warmup_instructions", "simulation_length": "$simulation_instructions"
     }
   ]
