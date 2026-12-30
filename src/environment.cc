@@ -255,14 +255,6 @@ champsim::environment::environment(ModuleBuilder builder)
       g.add_raw_parameter(key, val);
     }
 
-    // Command-line defaults a configuration may override at its root or on a module: a trace repeats
-    // when a simulation length was given (as it always has), and -c selects the cloudsuite format.
-    for (const auto* key : {"repeat", "cloudsuite"}) {
-      if (!config.contains(key) && builder.has_parameter(key)) {
-        g.add_parameter(key, builder.get_parameter<bool>(key));
-      }
-    }
-
     // Canonical system-wide values (derived where not configured)
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);

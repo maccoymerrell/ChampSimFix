@@ -6,10 +6,9 @@
  *   - producer_group (string, optional): sharing label. Producers with the same
  *     label share one framework-assigned producer id; unlabeled producers each get
  *     their own. Numeric ids are never configured (see origin.h).
- *   - cloudsuite (bool, optional): use cloudsuite trace format (default: the -c flag)
+ *   - cloudsuite (bool, optional): use cloudsuite trace format (default: false)
  *   - repeat (bool, optional): loop the trace on EOF, replaying it so the producer
- *     never signals end-of-stream and the phase runs to its length (default: whether
- *     -i was given; true when constructed outside an environment)
+ *     never signals end-of-stream and the phase runs to its length (default: true)
  */
 
 #include <optional>

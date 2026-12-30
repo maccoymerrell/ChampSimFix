@@ -95,9 +95,7 @@ with the execution-driven feedback hooks (``retire_instruction``, ``squash_instr
 * ``trace_file`` (string) — path to the trace
 * ``producer_group`` (optional string) — sharing label: producers with the same label share
   one producer id; unlabeled producers each get their own
-* ``cloudsuite`` (optional boolean) — defaults to the ``-c`` command-line flag
-* ``repeat`` (optional boolean) — defaults to whether ``-i`` was given: a run with a simulation
-  length replays its traces, a run without one stops at the end of the trace
+* ``cloudsuite``, ``repeat`` (optional booleans)
 
 Producers are declared as ``children`` of their consumer and are bound to it after
 construction.
@@ -173,9 +171,9 @@ Parameters::
         "simulation_length": "$simulation_instructions"
     }
 
-When ``-i`` is given a trace producer replays: it reopens the trace at the end and never
-signals end-of-stream, so it feeds instructions until the consumer reaches the phase length.
-Without ``-i`` the run ends with the trace. ``eof_policy`` matters only for a *finite* producer that does signal end-of-stream (a
+By default a trace producer replays (``repeat: true``): it reopens the trace at the end and
+never signals end-of-stream, so it feeds instructions until the consumer reaches the phase
+length. ``eof_policy`` matters only for a *finite* producer that does signal end-of-stream (a
 non-repeating trace, or a bounded generator): ``"complete_all"`` (default) ends the phase
 for every consumer at that first signal; ``"complete_consumer"`` retires only the consumer
 whose producer ended and lets the others run on to their own phase lengths (heterogeneous
@@ -250,10 +248,8 @@ switch for choosing listeners; declaring them is how you choose them.
 
 The legacy configuration format has no place to declare one, so it builds a ``HEARTBEAT`` of
 its own — the classic ChampSim behaviour, where every run prints progress. Its interval comes
-from the root-level ``"heartbeat_frequency"``.
-
-``--hide-heartbeat`` (or a root-level ``"hide_heartbeat": true``) silences the heartbeat in
-either format.
+from the root-level ``"heartbeat_frequency"``, and ``--hide-heartbeat`` (or ``"hide_heartbeat":
+true``) omits it.
 
 The shipped ``HEARTBEAT`` prints the periodic
 ``Heartbeat CPU N instructions: ... cumulative IPC: ...`` line.
