@@ -136,7 +136,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 
   // Scan config for $varname refs not covered by explicit CLI options; each becomes a
   // --varname option in the second pass, substituted into module params via cli_args.
-  static const std::set<std::string> builtin_cli_vars = {"warmup_instructions", "simulation_instructions", "cloudsuite"};
+  static const std::set<std::string> builtin_cli_vars = {"warmup_instructions", "simulation_instructions", "cloudsuite", "repeat"};
   std::set<std::string> raw_config_vars;
   collect_config_vars(config_json, raw_config_vars);
   std::map<std::string, std::string> dynamic_cli_vars;
@@ -201,6 +201,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   cli_args["warmup_instructions"] = warmup_instructions;
   cli_args["simulation_instructions"] = simulation_instructions;
   cli_args["cloudsuite"] = knob_cloudsuite;
+  cli_args["repeat"] = simulation_given; // traces repeat exactly when a simulation length was given
   // --hide-heartbeat is an input to whatever builds the heartbeat, so it travels with the config.
   if (hide_heartbeat) {
     config_json["hide_heartbeat"] = true;
