@@ -778,17 +778,20 @@ long O3_CPU::operate_lsq()
   }
 
   // The ready set is exactly the candidates a full scan would act on, in slot
-  // order. Every one of them is offered to the channel, as the scan offered
-  // them: a rejected load does not stop the ones behind it, so the channel
-  // sees the same requests (and counts the same rejections) and a channel
-  // that admits per packet behaves the same.
-  for (std::size_t word = 0; word < std::size(lq_ready_) && load_bw.has_remaining(); ++word) {
+  // order. All loads target the same L1D read queue, undrained in this loop,
+  // so once one admission is rejected every later attempt this cycle fails
+  // identically — stop at the first rejection, as hardware would. Queue
+  // accounting stays in the channel's add_rq path (full-queue counters read
+  // as cycles-blocked).
+  bool rq_rejected = false;
+  for (std::size_t word = 0; word < std::size(lq_ready_) && load_bw.has_remaining() && !rq_rejected; ++word) {
     for (uint64_t bits = lq_ready_[word]; bits != 0 && load_bw.has_remaining(); bits &= bits - 1) {
       const std::size_t idx = word * 64 + static_cast<std::size_t>(__builtin_ctzll(bits));
       auto& lq_entry = LQ[idx];
       auto success = execute_load(*lq_entry);
       if (!success) {
-        continue;
+        rq_rejected = true;
+        break;
       }
       load_bw.consume();
       lq_entry->fetch_issued = true;

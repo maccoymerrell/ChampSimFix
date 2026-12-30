@@ -17,7 +17,6 @@
 #include "champsim.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -40,30 +39,31 @@ std::chrono::seconds elapsed_time() { return std::chrono::duration_cast<std::chr
 namespace champsim
 {
 
-// Operate operables in current_time order, those equally far along in the order the caller lists them.
-// The caller's list is left as it is. modularize sorts a copy with std::sort, which for up to 16 elements
-// is this same stable insertion sort; here the small case sorts on the stack instead of allocating a copy.
+static bool less_by_time(const champsim::operable& lhs, const champsim::operable& rhs)
+{
+  return lhs.current_time < rhs.current_time || (lhs.current_time == rhs.current_time && lhs.sort_order < rhs.sort_order);
+}
+
+// Operate operables in current_time order. Must match modularize's std::sort for byte-identity:
+// N<=16 stable insertion sort (ties by sort_order), N>16 unstable introsort on a copy.
 long do_cycle(std::vector<std::reference_wrapper<champsim::operable>>& operables, champsim::chrono::clock& global_clock)
 {
-  constexpr std::size_t small_size = 16;
   long progress{0};
-  if (std::size(operables) <= small_size) {
-    std::array<champsim::operable*, small_size> sorted{};
-    for (std::size_t i = 0; i < std::size(operables); ++i) {
-      auto* op = &operables[i].get();
-      std::size_t j = i;
-      for (; j > 0 && op->current_time < sorted[j - 1]->current_time; --j) {
-        sorted[j] = sorted[j - 1];
+  if (std::size(operables) <= 16) {
+    for (std::size_t i = 1; i < std::size(operables); ++i) {
+      for (std::size_t j = i; j > 0 && less_by_time(operables[j].get(), operables[j - 1].get()); --j) {
+        std::swap(operables[j], operables[j - 1]);
       }
-      sorted[j] = op;
     }
-    for (std::size_t i = 0; i < std::size(operables); ++i) {
-      progress += sorted[i]->operate_on(global_clock);
+    for (champsim::operable& op : operables) {
+      progress += op.operate_on(global_clock);
     }
     return progress;
   }
 
-  auto sorted = operables;
+  // Reuse a scratch buffer so the per-cycle copy keeps capacity and does not allocate.
+  static std::vector<std::reference_wrapper<champsim::operable>> sorted;
+  sorted = operables;
   std::sort(std::begin(sorted), std::end(sorted),
             [](const champsim::operable& lhs, const champsim::operable& rhs) { return lhs.current_time < rhs.current_time; });
   for (champsim::operable& op : sorted) {
@@ -157,6 +157,9 @@ std::vector<phase_stats> main(modules::environment_module& env)
     std::exit(-1);
   }
   auto operables = env.typed_view<champsim::operable>("operable");
+  for (std::size_t i = 0; i < std::size(operables); ++i) {
+    operables[i].get().sort_order = static_cast<long>(i);
+  }
   const auto time_quantum = std::accumulate(std::cbegin(operables), std::cend(operables), champsim::chrono::clock::duration::max(),
                                             [](const auto acc, const operable& y) { return std::min(acc, y.clock_period); });
 
