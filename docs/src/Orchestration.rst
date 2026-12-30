@@ -171,6 +171,9 @@ Parameters::
         "simulation_length": "$simulation_instructions"
     }
 
+A configuration that refers to ``$simulation_instructions`` takes its simulation length from
+``-i``, so running it without ``-i`` is an error.
+
 By default a trace producer replays (``repeat: true``): it reopens the trace at the end and
 never signals end-of-stream, so it feeds instructions until the consumer reaches the phase
 length. ``eof_policy`` matters only for a *finite* producer that does signal end-of-stream (a
