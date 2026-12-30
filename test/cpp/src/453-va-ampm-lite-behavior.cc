@@ -29,7 +29,7 @@ SCENARIO("The va_ampm_lite prefetcher issues prefetches when addresses stride in
 
     for (auto elem : elements) {
       elem->initialize();
-      if (auto* mp = dynamic_cast<champsim::module_lifecycle*>(elem)) { mp->begin_phase(false); };
+      elem->begin_phase(false);
     }
 
     // Create a test packet

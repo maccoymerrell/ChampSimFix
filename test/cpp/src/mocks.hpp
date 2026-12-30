@@ -81,7 +81,6 @@ public:
     return 1; // never deadlock
   }
 
-  void begin_phase(bool) override {}
   std::size_t packet_count() const { return std::size(addresses); }
 };
 
@@ -136,7 +135,6 @@ public:
     return 1; // never deadlock
   }
 
-  void begin_phase(bool) override {}
   std::size_t packet_count() const { return mpacket_count; }
 };
 
@@ -172,7 +170,6 @@ public:
     return 1; // never deadlock
   }
 
-  void begin_phase(bool) override {}
   std::size_t packet_count() const { return mpacket_count; }
 
   void release_all()
@@ -250,8 +247,6 @@ struct queue_issue_MRP : public champsim::operable {
 
     return 1; // never deadlock
   }
-
-  void begin_phase(bool) override {}
 };
 
 namespace Catch
