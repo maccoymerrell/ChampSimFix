@@ -43,7 +43,6 @@ bool champsim::channel::do_add_queue(R& queue, std::size_t queue_size, const typ
     return false; // cannot handle this request
   }
 
-  // Insert the packet ahead of the translation misses
   auto fwd_pkt = packet;
   queue.push_back(fwd_pkt);
 

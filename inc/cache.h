@@ -70,7 +70,7 @@ class CACHE : public champsim::modules::cache_module
     bool prefetch_from_this;
     bool skip_fill;
     bool is_translated;
-    bool virtual_key;
+    bool virtual_key = false;
     bool translate_issued = false;
 
     champsim::chrono::clock::time_point event_cycle = champsim::chrono::clock::time_point::max();
@@ -98,7 +98,7 @@ public:
 
     access_type type;
     bool prefetch_from_this;
-    bool virtual_key;
+    bool virtual_key = false;
 
     champsim::chrono::clock::time_point time_enqueued;
 
@@ -150,7 +150,7 @@ private:
   // Matches entries holding the same address in the same address space as the given one.
   template <typename T>
   auto matches_entry(const T& entry) const;
-  std::pair<fill_type, request_type> mshr_and_forward_packet(const tag_lookup_type& handle_pkt);
+  request_type forward_packet(const tag_lookup_type& handle_pkt);
 
   std::deque<tag_lookup_type> internal_PQ{};
   std::deque<tag_lookup_type> inflight_tag_check{};

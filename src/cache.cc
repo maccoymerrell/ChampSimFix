@@ -260,10 +260,8 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
   return hit;
 }
 
-auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::pair<fill_type, request_type>
+auto CACHE::forward_packet(const tag_lookup_type& handle_pkt) -> request_type
 {
-  fill_type to_allocate{handle_pkt, current_time};
-
   request_type fwd_pkt;
 
   fwd_pkt.origin = handle_pkt.origin;
@@ -280,7 +278,7 @@ auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::p
   fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
   fwd_pkt.virtual_key = handle_pkt.virtual_key;
 
-  return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
+  return fwd_pkt;
 }
 
 bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
@@ -295,8 +293,6 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
   last_served_origin = handle_pkt.origin;
   last_served_virtual_key = handle_pkt.virtual_key;
-
-  auto mshr_pkt = mshr_and_forward_packet(handle_pkt);
 
   // check mshr
   auto fill_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_entry(handle_pkt));
@@ -325,16 +321,17 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
+    auto fwd_pkt = forward_packet(handle_pkt);
     const bool send_to_rq = (prefetch_as_load || handle_pkt.type != access_type::PREFETCH);
-    bool success = send_to_rq ? lower_level->add_rq(mshr_pkt.second) : lower_level->add_pq(mshr_pkt.second);
+    bool success = send_to_rq ? lower_level->add_rq(fwd_pkt) : lower_level->add_pq(fwd_pkt);
 
     if (!success) {
       return false;
     }
 
     // Allocate an MSHR
-    if (mshr_pkt.second.response_requested) {
-      MSHR.emplace_back(std::move(mshr_pkt.first));
+    if (fwd_pkt.response_requested) {
+      MSHR.emplace_back(std::move(to_allocate));
     }
   }
 
@@ -453,7 +450,7 @@ long CACHE::operate()
   // untranslated entries are admitted this cycle. Translated entries and
   // non-translating caches are never throttled. finish_translation re-admits
   // translated entries directly, so there is nothing to pull from the stash here.
-  auto can_translate = [this](const auto& entry) {
+  auto can_admit = [this](const auto& entry) {
     return entry.is_translated || lower_translate == nullptr
            || (std::count_if(std::begin(inflight_tag_check), std::end(inflight_tag_check), [](const auto& e) { return !e.is_translated; })
                + static_cast<long>(std::size(translation_stash)))
@@ -477,14 +474,14 @@ long CACHE::operate()
       // we don't accidentally consume more bandwidth than expected
       champsim::bandwidth per_upper_tag_bw{std::min(per_upper_bandwidth, champsim::bandwidth::maximum_type{initiate_tag_bw.amount_remaining()})};
       auto bandwidth_consumed =
-          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_translate, initiate_tag_check<true>(ul));
+          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_admit, initiate_tag_check<true>(ul));
       channels_bandwidth_consumed.push_back(bandwidth_consumed);
       initiate_tag_bw.consume(bandwidth_consumed);
     }
   }
 
   auto pq_bandwidth_consumed =
-      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_translate, initiate_tag_check<false>());
+      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_admit, initiate_tag_check<false>());
   initiate_tag_bw.consume(pq_bandwidth_consumed);
 
   // Issue translations
