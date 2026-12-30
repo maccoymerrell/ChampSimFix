@@ -172,7 +172,8 @@ long PageTableWalker::operate()
   // current_time), up to MAX_FILL, emitting each to its return channels.
   completed.drain_ready(current_time, fill_bw, [](const auto& mshr_entry) {
     for (auto ret : mshr_entry.to_return) {
-      ret->emplace_back_grow(mshr_entry.v_address, mshr_entry.v_address, *mshr_entry.data, mshr_entry.pf_metadata, mshr_entry.instr_depend_on_me);
+      ret->emplace_back_grow(mshr_entry.v_address, mshr_entry.v_address, *mshr_entry.data, mshr_entry.pf_metadata, mshr_entry.instr_depend_on_me,
+                             mshr_entry.origin);
     }
     return true;
   });

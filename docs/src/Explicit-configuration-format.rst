@@ -201,8 +201,11 @@ A core attaches its branch predictor, BTB, and one or more instruction producers
     }
 
 A core may hold more than one producer. By default each producer gets its own
-framework-assigned id (its own address space); to place several producers under one shared
-id, give them a matching ``producer_group`` label::
+framework-assigned id (its own address space): page tables, TLB entries, in-flight
+translations and store-to-load forwarding are all kept apart per address space, while
+physically addressed caches are shared. (The decoded-instruction buffer, branch predictors
+and BTB are indexed by instruction pointer alone.) To place several producers under one
+shared id, give them a matching ``producer_group`` label::
 
     "children": [
         {"name": "cpu0_bp",  "module": "branch_predictor", "model": "hashed_perceptron"},
@@ -231,8 +234,8 @@ Phase controllers and listeners are ordinary top-level children::
 Any number of phase controllers may be declared (each optionally governing a subset of
 consumers), a controller may define an arbitrary phase list including unmeasured
 fast-forward phases, and the root-level keys ``"cycle_skip"`` and ``"heartbeat_frequency"``
-tune the orchestration defaults. (Event listeners such as the heartbeat are compile-time
-instrumentation, not config modules — see :ref:`Orchestration`.) The full contracts,
+tune the orchestration defaults. Listeners such as the heartbeat are declared like any other
+module; a configuration that declares none gets no heartbeat. The full contracts,
 parameters, and composition rules are documented in :ref:`Orchestration`.
 
 ----------------------------------

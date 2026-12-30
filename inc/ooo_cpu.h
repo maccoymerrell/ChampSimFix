@@ -73,7 +73,8 @@ struct LSQ_ENTRY : champsim::program_ordered<LSQ_ENTRY> {
   champsim::origin origin{};
   bool fetch_issued = false;
 
-  uint64_t producer_id = std::numeric_limits<uint64_t>::max();
+  // The instr_id of the store this load waits on to forward its data; max when it waits on none.
+  uint64_t forwarding_store_id = std::numeric_limits<uint64_t>::max();
   std::vector<std::reference_wrapper<std::optional<LSQ_ENTRY>>> lq_depend_on_me{};
 
   // Physical ROB slot of the owning instruction (captured at
@@ -90,14 +91,9 @@ struct LSQ_ENTRY : champsim::program_ordered<LSQ_ENTRY> {
 class O3_CPU : public champsim::modules::core_module
 {
 public:
-  // This core's consumer id (its "CPU number"): hardware-context identity
-  // for provenance stamping, tables, stats, and phase tracking.
-
   // cycle
   champsim::chrono::clock::time_point begin_phase_time{};
   long long begin_phase_instr = 0;
-  champsim::chrono::clock::time_point finish_phase_time{};
-  long long finish_phase_instr = 0;
 
   // instruction
   long long num_retired = 0;
@@ -439,7 +435,7 @@ private:
         if (LQ[idx]->fetch_issued) {
           hmr_block_index_[hmr_block_key(LQ[idx]->virtual_address)].push_back(static_cast<uint32_t>(idx));
         }
-        if (!(LQ[idx]->producer_id == std::numeric_limits<uint64_t>::max() && !LQ[idx]->fetch_issued)) {
+        if (!(LQ[idx]->forwarding_store_id == std::numeric_limits<uint64_t>::max() && !LQ[idx]->fetch_issued)) {
           lq_clear_unissued(idx);
         } else if (LQ[idx]->ready_time < current_time) {
           lq_ready_[idx >> 6] |= (uint64_t{1} << (idx & 63));

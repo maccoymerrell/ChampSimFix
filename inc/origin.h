@@ -24,9 +24,9 @@
 namespace champsim
 {
 
-// Provenance of a work unit: the CONSUMER (hardware context — core/injector/port, dense in [0,num_consumers), aliased cpu()) and the SOURCE
-// (which producer the packet came from, aliased asid() where that producer doubles as an address space), equal in the one-producer-per-core case. Access via
-// methods so future remapping lands in one place.
+// Provenance of a packet: the CONSUMER (the hardware context that took it in, dense in [0,num_consumers), aliased cpu()) and the PRODUCER
+// (which packet producer it came from, aliased asid() where that producer doubles as an address space). The two are equal in the
+// one-producer-per-core case. Access via methods so future remapping lands in one place.
 class origin
 {
 public:

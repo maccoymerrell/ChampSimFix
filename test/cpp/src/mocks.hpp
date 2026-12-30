@@ -21,10 +21,10 @@
 // NULL_INSTRUCTION_PRODUCER submodule attached, satisfying the core's required
 // instruction_producer. Pass a per-test mock name so trace messages identify which
 // test scenario constructed the producer.
-inline champsim::modules::ModuleBuilder test_core_defaults(const std::string& ws_name)
+inline champsim::modules::ModuleBuilder test_core_defaults(const std::string& producer_name)
 {
   auto b = champsim::defaults::default_core();
-  b.add_submodule("instruction_producer", champsim::modules::ModuleBuilder{ws_name, "NULL_INSTRUCTION_PRODUCER"});
+  b.add_submodule("instruction_producer", champsim::modules::ModuleBuilder{producer_name, "NULL_INSTRUCTION_PRODUCER"});
   return b;
 }
 

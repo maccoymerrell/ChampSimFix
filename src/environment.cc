@@ -62,7 +62,8 @@ void resolve_var(const std::string& val_str, const std::string& key, const std::
 {
   std::string vn = var_name(val_str);
   if (!cli_args.contains(vn)) {
-    fmt::print("[ENVIRONMENT] ERROR: $-variable '{}' not found in CLI args (used in '{}' param '{}')\n", vn, mod_name, key);
+    fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used in '{1}' param '{2}') was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, mod_name,
+               key);
     std::exit(-1);
   }
   add_param(builder, key, cli_args[vn], mod_name, modules_by_name, module_interfaces, cli_args);
@@ -116,12 +117,12 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
     std::vector<champsim::module_lifecycle*> module_lifecycles;
     for (std::size_t i = 0; i < refs.size(); ++i) {
       auto to_module_lifecycle = interface_registry::get_to_module_lifecycle(ref_ifaces[i]);
-      auto* mp = to_module_lifecycle ? to_module_lifecycle(refs[i]) : nullptr;
-      if (mp == nullptr) {
+      auto* lifecycle = to_module_lifecycle ? to_module_lifecycle(refs[i]) : nullptr;
+      if (lifecycle == nullptr) {
         fmt::print("[ENVIRONMENT] ERROR: mixed-interface @-reference array '{}' of '{}' has a member that is not a module_lifecycle\n", key, mod_name);
         std::exit(-1);
       }
-      module_lifecycles.push_back(mp);
+      module_lifecycles.push_back(lifecycle);
     }
     builder.add_raw_parameter(key, std::any{module_lifecycles});
     return;
@@ -254,6 +255,14 @@ champsim::environment::environment(ModuleBuilder builder)
       g.add_raw_parameter(key, val);
     }
 
+    // Command-line defaults a configuration may override at its root or on a module: a trace repeats
+    // when a simulation length was given (as it always has), and -c selects the cloudsuite format.
+    for (const auto* key : {"repeat", "cloudsuite"}) {
+      if (!config.contains(key) && builder.has_parameter(key)) {
+        g.add_parameter(key, builder.get_parameter<bool>(key));
+      }
+    }
+
     // Canonical system-wide values (derived where not configured)
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);
@@ -276,6 +285,11 @@ champsim::environment::environment(ModuleBuilder builder)
     std::string iface = child["module"].get<std::string>();
     std::string model = child["model"].get<std::string>();
 
+    if (modules_by_name_.count(name) != 0U) {
+      fmt::print("[ENVIRONMENT] ERROR: duplicate module name '{}'\n", name);
+      std::exit(-1);
+    }
+
     auto mod_builder = ModuleBuilder{name, model};
 
     populate_builder(child, mod_builder, modules_by_name_, module_interfaces_, cli_args, {});
@@ -285,6 +299,10 @@ champsim::environment::environment(ModuleBuilder builder)
     mod_builder.set_owner_of_submodules(this);
 
     std::any typed_ptr = interface_registry::create(iface, mod_builder, static_cast<environment_module*>(this));
+    if (auto unbuilt = mod_builder.unrequested_submodules(); !unbuilt.empty()) {
+      fmt::print("[ENVIRONMENT] ERROR: children declared under an interface their parent does not build ({})\n", fmt::join(unbuilt, "; "));
+      std::exit(-1);
+    }
     modules_by_name_[name] = typed_ptr;
     module_interfaces_[name] = iface;
     builder_params_[name] = mod_builder;

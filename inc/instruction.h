@@ -104,8 +104,8 @@ struct ooo_model_instr : champsim::program_ordered<ooo_model_instr> {
   bool branch_prediction = false;
   bool branch_mispredicted = false; // A branch can be mispredicted even if the direction prediction is correct when the predicted target is not correct
 
-  // Provenance: which consumer this instruction was injected into, which
-  // stream (address space) it belongs to. See origin.h.
+  // Provenance: which consumer this instruction was fed to, and which
+  // producer (address space) it came from. See origin.h.
   champsim::origin origin{};
 
   branch_type branch{NOT_BRANCH};

@@ -165,7 +165,7 @@ long DRAM_CHANNEL::operate()
     if (rq_occupancy_ct > 0) {
       for (auto& entry : RQ) {
         if (entry.has_value()) {
-          response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
+          response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me, entry->origin};
           for (auto* ret : entry.value().to_return) {
             ret->push_back_grow(response);
           }
@@ -222,8 +222,8 @@ long DRAM_CHANNEL::finish_dbus_request()
   long progress{0};
 
   if (active_request != std::end(bank_request) && active_request->ready_time <= current_time) {
-    response_type response{active_request->pkt->value().address, active_request->pkt->value().v_address, active_request->pkt->value().data,
-                           active_request->pkt->value().pf_metadata, active_request->pkt->value().instr_depend_on_me};
+    response_type response{active_request->pkt->value().address,     active_request->pkt->value().v_address,          active_request->pkt->value().data,
+                           active_request->pkt->value().pf_metadata, active_request->pkt->value().instr_depend_on_me, active_request->pkt->value().origin};
     for (auto* ret : active_request->pkt->value().to_return) {
       ret->push_back_grow(response);
     }
@@ -339,7 +339,7 @@ long DRAM_CHANNEL::populate_dbus()
   }
 
   auto iter_next_process = std::min_element(std::begin(bank_request), std::end(bank_request),
-                                            [](const auto& lhs, const auto& rhs) { return !rhs.valid || (lhs.valid && lhs.ready_time < rhs.ready_time); });
+                                            [](const auto& lhs, const auto& rhs) { return lhs.valid && (!rhs.valid || lhs.ready_time < rhs.ready_time); });
   if (iter_next_process->valid && iter_next_process->ready_time <= current_time) {
     if (active_request == std::end(bank_request) && dbus_cycle_available <= current_time) {
       // Bus available: put this request on the data bus
@@ -542,8 +542,8 @@ void DRAM_CHANNEL::check_read_collision()
       };
       // write forward
       if (auto wq_it = std::find_if(std::begin(WQ), std::end(WQ), checker); wq_it != std::end(WQ)) {
-        response_type response{rq_it->value().address, rq_it->value().v_address, wq_it->value().data, rq_it->value().pf_metadata,
-                               rq_it->value().instr_depend_on_me};
+        response_type response{rq_it->value().address,     rq_it->value().v_address,          wq_it->value().data,
+                               rq_it->value().pf_metadata, rq_it->value().instr_depend_on_me, rq_it->value().origin};
         for (auto* ret : rq_it->value().to_return) {
           ret->push_back_grow(response);
         }
@@ -783,8 +783,11 @@ champsim::modules::memory_controller_module::stats_type MEMORY_CONTROLLER::get_s
 
 void MEMORY_CONTROLLER::end_phase(champsim::stat_report& out)
 {
+  out.line("");
+  out.line("DRAM Statistics");
   std::size_t i = 0;
   for (const auto& chan : channels) {
+    out.line("");
     format_stats(chan.sim_stats, i++, out);
   }
 }

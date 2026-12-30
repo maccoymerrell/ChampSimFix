@@ -89,9 +89,6 @@ void O3_CPU::end_phase(champsim::stat_report& out)
   sim_stats.end_instrs = num_retired;
   sim_stats.end_cycles = current_time.time_since_epoch() / clock_period;
 
-  finish_phase_instr = num_retired;
-  finish_phase_time = current_time;
-
   format_stats(sim_stats, out);
 }
 
@@ -178,7 +175,18 @@ bool O3_CPU::do_predict_branch(ooo_model_instr& arch_instr)
   return stop_fetch;
 }
 
-void O3_CPU::push_instruction(ooo_model_instr instr) { input_queue.push_back(std::move(instr)); }
+void O3_CPU::push_instruction(ooo_model_instr instr)
+{
+  // An instruction that arrives without an identity is this core's own: everything it sends out must
+  // name a real consumer, and a producer id defaults to the consumer's.
+  if (!instr.origin.has_consumer()) {
+    instr.origin = instr.origin.with_consumer(static_cast<champsim::origin::id_type>(consumer_id()));
+  }
+  if (!instr.origin.has_producer()) {
+    instr.origin = instr.origin.with_producer(instr.origin.consumer());
+  }
+  input_queue.push_back(std::move(instr));
+}
 
 std::size_t O3_CPU::instructions_requested() { return IN_QUEUE_SIZE - static_cast<long>(std::size(input_queue)); }
 
@@ -233,9 +241,10 @@ long O3_CPU::fetch_instruction()
 {
   long progress{0};
 
-  // Fetch a single cache line
+  // Fetch a single cache line. An instruction that hit in the DIB is already complete, so it never needs the L1I, even
+  // while it waits in the IFETCH_BUFFER behind an instruction whose fetch has not returned.
   auto fetch_ready = [](const ooo_model_instr& x) {
-    return x.dib_checked && !x.fetch_issued;
+    return x.dib_checked && !x.fetch_issued && !x.fetch_completed;
   };
 
   // Find the chunk of instructions in the block
@@ -248,7 +257,7 @@ long O3_CPU::fetch_instruction()
   // times amortized instead of once per cycle.
   auto scan_begin = std::next(std::begin(IFETCH_BUFFER), std::min(ifetch_fetch_scan_, static_cast<long>(std::size(IFETCH_BUFFER))));
   auto l1i_req_begin = std::find_if(scan_begin, std::end(IFETCH_BUFFER), fetch_ready);
-  // Advance only over permanently non-matching (checked-and-issued) entries;
+  // Advance only over permanently non-matching (checked, and issued or completed by a DIB hit) entries;
   // never pass the dib prefix boundary, since unchecked entries can still
   // become fetch-ready.
   ifetch_fetch_scan_ = std::min(std::distance(std::begin(IFETCH_BUFFER), l1i_req_begin), ifetch_dib_checked_);
@@ -312,8 +321,7 @@ long O3_CPU::promote_to_decode()
     return x.ready_time = time + (warmup ? champsim::chrono::clock::duration{} : lat);
   };
   // to DIB_HIT_BUFFER
-  auto mark_for_dib = [time = current_time, lat = DIB_HIT_LATENCY, warmup = is_warmup()](auto& x) {
-    (void)warmup;
+  auto mark_for_dib = [time = current_time, lat = DIB_HIT_LATENCY](auto& x) {
     return x.ready_time = time + lat;
   };
 
@@ -617,11 +625,18 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
     lq_set_occupied(lq_idx);
     bool live = true; // cleared if this slot is immediately store-forwarded and freed below
 
-    // Check for forwarding: the youngest prior store to this exact address
-    // (the back of the per-address stack).
-    auto fwd_it = sq_store_index_.find(smem.to<uint64_t>());
-    if (fwd_it != std::end(sq_store_index_)) {
-      auto* sq_it = fwd_it->second.back();
+    // Check for forwarding: the youngest prior store to this exact address in the same address
+    // space. The per-address stack is in program order, so that is the last of its entries from
+    // this address space (its back, unless address spaces share the address).
+    LSQ_ENTRY* sq_it = nullptr;
+    if (auto fwd_it = sq_store_index_.find(smem.to<uint64_t>()); fwd_it != std::end(sq_store_index_)) {
+      auto same_space = std::find_if(std::rbegin(fwd_it->second), std::rend(fwd_it->second),
+                                     [asid = instr.origin.asid()](const auto* store) { return store->origin.asid() == asid; });
+      if (same_space != std::rend(fwd_it->second)) {
+        sq_it = *same_space;
+      }
+    }
+    if (sq_it != nullptr) {
       if (sq_it->fetch_issued) { // Store already executed
         (*q_entry)->finish(instr);
         complete_stage_clean_ = false; // a memory op finished
@@ -631,7 +646,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
       } else {
         assert(sq_it->instr_id < instr.instr_id);      // The found SQ entry is a prior store
         sq_it->lq_depend_on_me.emplace_back(*q_entry); // Forward the load when the store finishes
-        (*q_entry)->producer_id = sq_it->instr_id;     // The load waits on the store to finish
+        (*q_entry)->forwarding_store_id = sq_it->instr_id; // The load waits on the store to finish
         lq_clear_unissued(lq_idx);
 
         if constexpr (champsim::debug_print) {
@@ -754,7 +769,7 @@ void O3_CPU::do_finish_store(const LSQ_ENTRY& sq_entry)
   // Release dependent loads
   for (std::optional<LSQ_ENTRY>& dependent : sq_entry.lq_depend_on_me) {
     assert(dependent.has_value()); // LQ entry is still allocated
-    assert(dependent->producer_id == sq_entry.instr_id);
+    assert(dependent->forwarding_store_id == sq_entry.instr_id);
 
     const auto dep_slot = dependent->rob_slot;
     auto& dep_owner = ROB.at_slot(dep_slot);
@@ -906,12 +921,21 @@ long O3_CPU::handle_memory_return()
     // Every fetch-issued load to this block is in the return index, so one
     // lookup replaces the sweep over occupied LQ slots. finish() bumps each
     // owner's completed_mem_ops; finishes touch independent slots and commute,
-    // so order is result-equivalent to the old scan. The block's loads leave
-    // together, so erase the key.
+    // so order is result-equivalent to the old scan. The returned block
+    // satisfies the block's loads in its own address space (all of them when
+    // the lower level does not say whose data it returns); those leave
+    // together, and the key goes once no load of the block remains.
     auto blk_it = hmr_block_index_.find(l1d_block);
     if (blk_it != std::end(hmr_block_index_)) {
-      for (const auto idx : blk_it->second) {
+      const auto answered = l1d_it->origin;
+      auto& waiting = blk_it->second;
+      auto remaining = std::begin(waiting);
+      for (const auto idx : waiting) {
         auto& lq_entry = LQ[idx];
+        if (answered.has_producer() && lq_entry->origin.asid() != answered.asid()) {
+          *remaining++ = idx; // another address space's load of this block: still waiting
+          continue;
+        }
         const auto owner_slot = lq_entry->rob_slot;
         auto& owner = ROB.at_slot(owner_slot);
         lq_entry->finish(owner);
@@ -923,7 +947,10 @@ long O3_CPU::handle_memory_return()
         lq_clear_occupied(idx);
         ++progress;
       }
-      hmr_block_index_.erase(blk_it);
+      waiting.erase(remaining, std::end(waiting));
+      if (std::empty(waiting)) {
+        hmr_block_index_.erase(blk_it);
+      }
     }
     ++progress;
   }
@@ -969,9 +996,9 @@ long O3_CPU::retire_rob()
 
 void O3_CPU::fill_from_producers()
 {
-  for (auto* src : instruction_producer_pimpl) {
+  for (auto* producer : instruction_producer_pimpl) {
     for (auto space = instructions_requested(); space > 0; --space) {
-      auto instr = src->next();
+      auto instr = producer->next();
       if (!instr.has_value()) {
         break;
       }
@@ -983,8 +1010,8 @@ void O3_CPU::fill_from_producers()
 std::vector<std::string> O3_CPU::producer_descriptions() const
 {
   std::vector<std::string> out;
-  for (const auto* src : instruction_producer_pimpl) {
-    if (auto desc = src->describe(); !desc.empty()) {
+  for (const auto* producer : instruction_producer_pimpl) {
+    if (auto desc = producer->describe(); !desc.empty()) {
       out.push_back(std::move(desc));
     }
   }
@@ -995,7 +1022,7 @@ bool O3_CPU::producers_eof() const
 {
   if (instruction_producer_pimpl.empty())
     return true;
-  return std::all_of(instruction_producer_pimpl.begin(), instruction_producer_pimpl.end(), [](const auto* src) { return src->eof(); });
+  return std::all_of(instruction_producer_pimpl.begin(), instruction_producer_pimpl.end(), [](const auto* producer) { return producer->eof(); });
 }
 
 void O3_CPU::impl_initialize_branch_predictor() const
@@ -1062,8 +1089,8 @@ void O3_CPU::print_deadlock()
   // print LQ entry
   auto lq_pack = [period = clock_period](const auto& entry) {
     std::string depend_id{"-"};
-    if (entry->producer_id != std::numeric_limits<uint64_t>::max()) {
-      depend_id = std::to_string(entry->producer_id);
+    if (entry->forwarding_store_id != std::numeric_limits<uint64_t>::max()) {
+      depend_id = std::to_string(entry->forwarding_store_id);
     }
     return std::tuple{entry->instr_id, entry->virtual_address, entry->fetch_issued, entry->ready_time.time_since_epoch() / period, depend_id};
   };
@@ -1072,7 +1099,7 @@ void O3_CPU::print_deadlock()
   auto sq_pack = [period = clock_period](const auto& entry) {
     std::vector<uint64_t> depend_ids;
     std::transform(std::begin(entry.lq_depend_on_me), std::end(entry.lq_depend_on_me), std::back_inserter(depend_ids),
-                   [](const std::optional<LSQ_ENTRY>& lq_entry) { return lq_entry->producer_id; });
+                   [](const std::optional<LSQ_ENTRY>& lq_entry) { return lq_entry->forwarding_store_id; });
     return std::tuple{entry.instr_id, entry.virtual_address, entry.fetch_issued, entry.ready_time.time_since_epoch() / period, depend_ids};
   };
   std::string_view sq_fmt{"instr_id: {} address: {} fetch_issued: {} event_cycle: {} LQ waiting: {}"};
