@@ -38,6 +38,11 @@ heartbeat::heartbeat(champsim::modules::ModuleBuilder builder)
   // default it falls through to.
   period_ = builder.get_parameter<uint64_t>("frequency", true, builder.get_parameter<uint64_t>("heartbeat_frequency", true, uint64_t{10000000}));
 
+  // --hide-heartbeat (or a root "hide_heartbeat": true) silences every heartbeat, however it was declared.
+  if (builder.get_parameter<bool>("hide_heartbeat", true, false)) {
+    return;
+  }
+
   progress_sub_ = champsim::hooks::progress.subscribe([this](const champsim::modules::packet_consumer& consumer, const uint64_t& total_progress,
                                                              const uint64_t& total_cycles) { on_progress(consumer, total_progress, total_cycles); });
 

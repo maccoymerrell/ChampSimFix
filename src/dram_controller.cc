@@ -684,8 +684,11 @@ champsim::modules::memory_controller_module::stats_type MEMORY_CONTROLLER::get_s
 
 void MEMORY_CONTROLLER::end_phase(champsim::stat_report& out)
 {
+  out.line("");
+  out.line("DRAM Statistics");
   std::size_t i = 0;
   for (const auto& chan : channels) {
+    out.line("");
     format_stats(chan.sim_stats, i++, out);
   }
 }

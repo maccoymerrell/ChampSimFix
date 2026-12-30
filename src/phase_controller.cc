@@ -280,6 +280,11 @@ public:
         if (sc.get().consumer_id() < 0) {
           continue;
         }
+        // A consumer that finished the phase because its producers ran dry has nothing left to do;
+        // its silence is not a stall. (One that finished on length keeps running and is still judged.)
+        if (consumer_complete_[sc.get().consumer_id()] && sc.get().producers_eof()) {
+          continue;
+        }
         auto health = sc.get().check_health(health_period_);
         if (health == consumer_health::stalled) {
           fmt::print("{} consumer {} reported stalled\n", current_phase_->name, sc.get().consumer_id());

@@ -24,8 +24,10 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
+#include <typeindex>
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
@@ -90,6 +92,9 @@ private:
   // globals() (the outermost scope).
   std::vector<scope_frame_type> scope_frames_;
   std::map<std::string, std::vector<ModuleBuilder>> submodules_; // keyed by interface type
+  // The interfaces whose submodules have been asked for, shared by every copy of this builder so the
+  // environment that wrote the builder can see what the module built from a copy consumed.
+  std::shared_ptr<std::set<std::string>> requested_submodules_ = std::make_shared<std::set<std::string>>();
   std::string module_name = "";
   std::string model = "";
   std::any parent = nullptr;
@@ -202,6 +207,18 @@ public:
     return g;
   }
 
+  /**
+   * Conversions get_parameter may apply when a stored value is not of the requested type, keyed by
+   * the requested type. A converter returns an empty any for a value it does not handle. Interfaces
+   * register one so a list of their modules can be read as a list of module_lifecycle pointers.
+   */
+  using any_converter = std::function<std::any(const std::any&)>;
+  static std::map<std::type_index, std::vector<any_converter>>& any_converters()
+  {
+    static std::map<std::type_index, std::vector<any_converter>> converters;
+    return converters;
+  }
+
   template <typename T>
   T get_parameter(std::string name, bool optional = false, T default_value = T{}) const
   {
@@ -247,6 +264,12 @@ private:
         T result{};
         if (champsim::numeric_any_cast(a, result))
           return std::optional<T>{std::move(result)};
+        if (auto converters = any_converters().find(std::type_index{typeid(T)}); converters != any_converters().end()) {
+          for (const auto& convert : converters->second) {
+            if (auto converted = convert(a); converted.has_value())
+              return std::optional<T>{std::any_cast<T>(std::move(converted))};
+          }
+        }
         fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct?\n", module_name, name);
         exit(-1);
       }
@@ -357,6 +380,7 @@ public:
   const std::vector<ModuleBuilder>& get_submodules(const std::string& interface_type, bool optional = false) const
   {
     static const std::vector<ModuleBuilder> empty;
+    requested_submodules_->insert(interface_type);
     auto it = submodules_.find(interface_type);
     if (it != submodules_.end() && !it->second.empty())
       return it->second;
@@ -393,6 +417,23 @@ public:
   }
 
   environment_module* get_owner() const { return owner_; }
+
+  // The interfaces of declared submodules that nothing asked for through get_submodules(), on this
+  // builder or any builder beneath it, each as "<owner name>: <interface>". A module only builds the
+  // submodules it asks for, so these were declared and then silently not built.
+  std::vector<std::string> unrequested_submodules() const
+  {
+    std::vector<std::string> result;
+    for (const auto& [iface, subs] : submodules_) {
+      if (requested_submodules_->count(iface) == 0)
+        result.push_back(module_name + ": " + iface);
+      for (const auto& sub : subs) {
+        auto nested = sub.unrequested_submodules();
+        result.insert(std::end(result), std::begin(nested), std::end(nested));
+      }
+    }
+    return result;
+  }
 
   // Get the full submodule map (read-only).
   const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const { return submodules_; }
@@ -761,6 +802,21 @@ public:
         }
         return vec;
       };
+      // A homogeneous @-reference array is stored as std::vector<B*>; let it also be read as the
+      // module_lifecycle list a phase controller's "governs" asks for.
+      ModuleBuilder::any_converters()[std::type_index{typeid(std::vector<champsim::module_lifecycle*>)}].push_back([](const std::any& stored) -> std::any {
+        const auto* typed = std::any_cast<std::vector<B*>>(&stored);
+        if (typed == nullptr)
+          return {};
+        std::vector<champsim::module_lifecycle*> lifecycles;
+        for (B* elem : *typed) {
+          auto* lifecycle = dynamic_cast<champsim::module_lifecycle*>(elem);
+          if (lifecycle == nullptr)
+            return {};
+          lifecycles.push_back(lifecycle);
+        }
+        return lifecycles;
+      });
       info.to_operable = &to_mixin<champsim::operable>;
       info.to_packet_consumer = &to_mixin<packet_consumer>;
       info.to_module_lifecycle = &to_mixin<champsim::module_lifecycle>;

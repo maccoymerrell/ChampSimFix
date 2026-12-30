@@ -50,6 +50,8 @@ json load_config(const std::string& filename) {
 champsim::modules::environment_module* make_explicit_env(const json& config) {
   auto builder = ModuleBuilder{"test_explicit_env", "ENVIRONMENT"};
   builder.add_parameter("config_json", config);
+  // The fixtures take their phase lengths from the command line, as a real run supplies them.
+  builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}});
   return champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
 }
 
@@ -329,6 +331,8 @@ SCENARIO("Explicit environment dump mode does not crash") {
     auto config = load_config("explicit-1core.json");
     auto builder = ModuleBuilder{"dump_explicit_env", "ENVIRONMENT"};
     builder.add_parameter("config_json", config);
+  // The fixtures take their phase lengths from the command line, as a real run supplies them.
+  builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}});
 
     THEN("Construction succeeds and dump log is non-empty") {
       auto* env = champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
@@ -348,6 +352,8 @@ SCENARIO("Explicit environment dump log contains expected modules and parameters
     auto config = load_config("explicit-1core.json");
     auto builder = ModuleBuilder{"dump_explicit", "ENVIRONMENT"};
     builder.add_parameter("config_json", config);
+  // The fixtures take their phase lengths from the command line, as a real run supplies them.
+  builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}});
     champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
     auto& log = ModuleBuilder::get_dump_log();
 
