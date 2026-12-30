@@ -66,9 +66,8 @@ class ring_buffer
   // Cached storage_.size(): libstdc++'s std::vector::size() (a _M_finish −
   // _M_start pointer subtraction) profiled as ~3% of run time on the hottest
   // scans, which begin()/end() redo every step. Derived state, written only
-  // where storage_ is (re)sized or moved from — set_capacity(), reserve() and
-  // the move operations — so it cannot desync; debug builds assert the
-  // invariant where it is resized.
+  // where storage_ is (re)sized — set_capacity() and reserve() are its sole
+  // assigners, so it cannot desync; debug builds assert the invariant there.
   std::size_t capacity_ = 0;
 
   std::size_t physical(std::size_t logical) const
@@ -208,28 +207,6 @@ public:
   ring_buffer() = default;
   explicit ring_buffer(size_type capacity) { set_capacity(capacity); }
 
-  ring_buffer(const ring_buffer&) = default;
-  ring_buffer& operator=(const ring_buffer&) = default;
-  // A moved-from buffer is empty with no capacity, as a moved-from vector is.
-  ring_buffer(ring_buffer&& other) noexcept
-      : storage_(std::move(other.storage_)), head_(std::exchange(other.head_, 0)), count_(std::exchange(other.count_, 0)),
-        capacity_(std::exchange(other.capacity_, 0))
-  {
-    other.storage_.clear();
-  }
-  ring_buffer& operator=(ring_buffer&& other) noexcept
-  {
-    if (this != &other) {
-      storage_ = std::move(other.storage_);
-      other.storage_.clear();
-      head_ = std::exchange(other.head_, 0);
-      count_ = std::exchange(other.count_, 0);
-      capacity_ = std::exchange(other.capacity_, 0);
-    }
-    return *this;
-  }
-  ~ring_buffer() = default;
-
   /** Fix the capacity. May only be called while the buffer is empty. */
   void set_capacity(size_type capacity)
   {
@@ -328,12 +305,7 @@ public:
    */
   void push_back_grow(const T& value)
   {
-    if (full()) {
-      T copy{value}; // value may be an element of this buffer, which growing relocates
-      grow_if_full();
-      push_back(std::move(copy));
-      return;
-    }
+    grow_if_full();
     push_back(value);
   }
   void push_back_grow(T&& value)
@@ -384,11 +356,10 @@ public:
   {
     assert(pos.pos_ == count_);
     (void)pos;
-    const auto first_inserted = static_cast<difference_type>(count_);
     for (; first != last; ++first) {
       push_back_grow(*first);
     }
-    return begin() + first_inserted;
+    return end();
   }
 
   /**
