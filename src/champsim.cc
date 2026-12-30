@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <numeric>
 #include <utility>
@@ -132,7 +134,8 @@ std::vector<phase_stats> main(modules::environment_module& env)
   auto controllers = env.typed_view<modules::phase_controller>("phase_controller");
   if (controllers.empty()) {
     fmt::print("ERROR: no phase controller declared\n");
-    return {};
+    std::fflush(stdout);
+    std::exit(-1);
   }
   auto operables = env.typed_view<champsim::operable>("operable");
   const auto time_quantum = std::accumulate(std::cbegin(operables), std::cend(operables), champsim::chrono::clock::duration::max(),
@@ -188,7 +191,8 @@ std::vector<phase_stats> main(modules::environment_module& env)
 
     if (any_abort) {
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-      abort();
+      std::fflush(stdout);
+      std::exit(-1); // abort fails to flush, which can truncate the deadlock printouts
     }
   }
 
