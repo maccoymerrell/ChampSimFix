@@ -69,6 +69,7 @@ long do_cycle(std::vector<std::reference_wrapper<champsim::operable>>& operables
   for (champsim::operable& op : sorted) {
     progress += op.operate_on(global_clock);
   }
+
   return progress;
 }
 
