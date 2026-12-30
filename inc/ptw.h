@@ -109,15 +109,11 @@ public:
   long operate() final;
   long poll_cycle() final;
 
-  void begin_phase(bool warmup) override;
+  void begin_phase(bool warmup_phase) override;
   void print_deadlock() final;
 
 private:
-  bool warmup_ = true;
   unsigned log2_page_size_ = 12;
-
-public:
-  bool is_warmup() const { return warmup_; }
 };
 
 #endif

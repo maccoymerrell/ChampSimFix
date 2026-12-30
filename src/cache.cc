@@ -375,7 +375,7 @@ bool CACHE::handle_write(tag_lookup_type& handle_pkt)
   }
 
   fill_type to_allocate{std::move(handle_pkt), current_time}; // entry is consumed by the caller
-  to_allocate.data_promise.ready_at(current_time + (is_warmup() ? champsim::chrono::clock::duration{} : FILL_LATENCY));
+  to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
   inflight_fills.push_back_grow(std::move(to_allocate));
 
   sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.origin.cpu()}); // scalars, unaffected by the move
@@ -386,7 +386,7 @@ bool CACHE::handle_write(tag_lookup_type& handle_pkt)
 template <bool UpdateRequest>
 auto CACHE::initiate_tag_check(champsim::modules::channel_module* ul)
 {
-  return [this, time = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](auto& entry) {
+  return [this, time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](auto& entry) {
     // The transformed entry is erased from its queue immediately after this
     // functor runs, so its vectors can be moved rather than copied.
     [[maybe_unused]] bool response_requested = false;
@@ -685,7 +685,7 @@ void CACHE::finish_packet(const response_type& packet)
 
   // MSHR holds the most updated information about this request
   fill_type::returned_value finished_value{packet.data, packet.pf_metadata};
-  mshr_entry->data_promise = champsim::waitable{finished_value, current_time + (is_warmup() ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
+  mshr_entry->data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
   if constexpr (champsim::debug_print) {
     fmt::print("[{}_MSHR] finish_packet instr_id: {} address: {} data: {} type: {} current: {}\n", this->NAME, mshr_entry->instr_id, mshr_entry->address,
                mshr_entry->data_promise->data, access_type_names.at(champsim::to_underlying(mshr_entry->type)), current_time.time_since_epoch() / clock_period);
@@ -704,7 +704,7 @@ void CACHE::finish_translation(const response_type& packet)
   };
   // A physically-indexed tag check cannot begin until translation resolves the
   // physical set index, so time it from translation completion, not admission.
-  const auto tag_check_ready = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY);
+  const auto tag_check_ready = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY);
   auto mark_translated = [p_page = champsim::page_number{packet.data}, tag_check_ready, this](auto& entry) {
     [[maybe_unused]] auto old_address = entry.address;
     entry.address = champsim::address{champsim::splice(p_page, champsim::page_offset{entry.v_address})}; // translated address
@@ -948,9 +948,9 @@ void CACHE::initialize()
   impl_initialize_replacement();
 }
 
-void CACHE::begin_phase(bool warmup)
+void CACHE::begin_phase(bool warmup_phase)
 {
-  warmup_ = warmup;
+  warmup = warmup_phase;
   stats_type new_sim_stats;
   new_sim_stats.name = NAME;
   sim_stats = new_sim_stats;

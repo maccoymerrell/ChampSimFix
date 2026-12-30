@@ -93,9 +93,6 @@ struct DRAM_ADDRESS_MAPPING {
 };
 
 struct DRAM_CHANNEL final : public champsim::operable {
-  // The warmup flag is propagated from the owning MEMORY_CONTROLLER each phase.
-  bool warmup = true;
-
   using response_type = champsim::response;
 
   const DRAM_ADDRESS_MAPPING address_mapping;
@@ -266,7 +263,7 @@ public:
   void initialize() final;
   long operate() final;
   long poll_cycle() final;
-  void begin_phase(bool warmup) override;
+  void begin_phase(bool warmup_phase) override;
   void end_phase(champsim::stat_report& out) override;
   void print_deadlock() final;
 

@@ -181,11 +181,10 @@ public:
 
   void initialize() final;
   long operate() final;
-  void begin_phase(bool warmup) override;
+  void begin_phase(bool warmup_phase) override;
   void end_phase(champsim::stat_report& out) override;
 
 private:
-  bool warmup_ = true;
   // Free LQ slot count, maintained at the four LQ mutation sites so dispatch
   // need not re-count the optionals per iteration.
   long lq_free_slots_ = 0;
@@ -415,8 +414,6 @@ private:
   }
 
 public:
-  bool is_warmup() const { return warmup_; }
-
   void push_instruction(ooo_model_instr instr) final;
   std::size_t instructions_requested() final;
   void initialize_instruction();
