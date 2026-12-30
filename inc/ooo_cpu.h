@@ -137,7 +137,6 @@ public:
   // Inspection
   const champsim::ring_buffer<ooo_model_instr>& rob() const { return ROB; }
   const std::vector<std::optional<LSQ_ENTRY>>& lq() const { return LQ; }
-  const champsim::ring_buffer<LSQ_ENTRY>& sq() const { return SQ; }
   const champsim::ring_buffer<ooo_model_instr>& ifetch_buffer() const { return IFETCH_BUFFER; }
 
   // Apply an arbitrary mutation, then re-derive all dependent bookkeeping.
@@ -147,18 +146,6 @@ public:
   {
     std::forward<F>(fn)(ROB);
     resync_rob_bookkeeping();
-  }
-  template <typename F>
-  void modify_lq(F&& fn)
-  {
-    std::forward<F>(fn)(LQ);
-    resync_lq_bookkeeping();
-  }
-  template <typename F>
-  void modify_sq(F&& fn)
-  {
-    std::forward<F>(fn)(SQ);
-    resync_sq_bookkeeping();
   }
   template <typename F>
   void modify_ifetch_buffer(F&& fn)
@@ -219,31 +206,41 @@ private:
   // finishes it — so handle_memory_return does a lookup, not an LQ sweep.
   std::unordered_map<uint64_t, std::vector<uint32_t>> hmr_block_index_;
 
-  // Allocation-free fixed-capacity vector for the per-instruction memory
-  // handles below (<=4 loads, <=4 stores per instruction).
+  // Vector for the per-instruction memory handles below. The first N entries
+  // live inline (a trace instruction has <=4 loads and <=4 stores, so the
+  // common case never allocates); more spill to the heap, so an instruction
+  // from any producer may carry any number of memory operands.
   template <typename T, std::size_t N>
-  struct bounded_array {
-    std::array<T, N> data_{};
+  struct inline_vector {
+    std::array<T, N> inline_{};
+    std::vector<T> spill_{};
     std::size_t count_ = 0;
-    void clear() { count_ = 0; }
+    void clear()
+    {
+      count_ = 0;
+      spill_.clear();
+    }
     void push_back(const T& value)
     {
-      assert(count_ < N);
-      data_[count_++] = value;
+      if (count_ < N) {
+        inline_[count_] = value;
+      } else {
+        spill_.push_back(value);
+      }
+      ++count_;
     }
-    const T* begin() const { return data_.data(); }
-    const T* end() const { return data_.data() + count_; }
     std::size_t size() const { return count_; }
+    const T& operator[](std::size_t idx) const { return idx < N ? inline_[idx] : spill_[idx - N]; }
   };
   // A dispatched instruction's own memory entries: the LQ slots it holds (live,
   // non-immediately-forwarded loads only) and pointers to its SQ entries.
   struct rob_mem_handle {
-    bounded_array<uint16_t, 4> lq_slots{};
-    bounded_array<LSQ_ENTRY*, 4> sq_entries{};
+    inline_vector<uint32_t, 4> lq_slots{};
+    inline_vector<LSQ_ENTRY*, 4> sq_entries{};
   };
   // Per-ROB-slot memory handles, keyed by stable physical slot. Recorded at
   // do_memory_scheduling, read at do_execution, so ready-time stamping visits
-  // <=4 handles instead of scanning LQ and SQ. Overwritten on each dispatch
+  // its own handles instead of scanning LQ and SQ. Overwritten on each dispatch
   // into a slot; rebuilt from LQ/SQ/ROB in the resync_* paths.
   std::vector<rob_mem_handle> rob_mem_handles_;
 
@@ -258,6 +255,10 @@ private:
   // a strict prefix (dispatch appends unscheduled, schedule fills in order,
   // retire pops completed).
   long num_scheduled_ = 0;
+  // Whether the unscheduled ROB entries are in nondecreasing ready-time order, which the in-order
+  // scheduler needs; false after a dispatch broke the order, until the ROB is in order again.
+  bool schedule_in_order_ = true;
+  champsim::chrono::clock::time_point last_dispatch_ready_time_{};
   // Scheduler-window occupancy: scheduled-but-unexecuted instructions hold
   // slots. Pre-charges the SCHEDULER_SIZE budget so rename skips them.
   long scheduler_occupancy_ = 0;
@@ -360,7 +361,7 @@ private:
         auto owner = std::partition_point(std::begin(ROB), std::end(ROB), ooo_model_instr::precedes(LQ[idx]->instr_id));
         if (owner != std::end(ROB) && owner->instr_id == LQ[idx]->instr_id) {
           LQ[idx]->rob_slot = owner.slot(); // re-derive the finish() slot for injected state
-          rob_mem_handles_[owner.slot()].lq_slots.push_back(static_cast<uint16_t>(idx));
+          rob_mem_handles_[owner.slot()].lq_slots.push_back(static_cast<uint32_t>(idx));
         }
       }
     }
@@ -371,15 +372,6 @@ private:
         rob_mem_handles_[owner.slot()].sq_entries.push_back(&sq_entry);
       }
     }
-  }
-
-  void resync_sq_bookkeeping()
-  {
-    sq_store_index_.clear();
-    for (auto& sq_entry : SQ) {
-      sq_store_index_[sq_entry.virtual_address.to<uint64_t>()].push_back(&sq_entry);
-    }
-    rebuild_rob_mem_handles();
   }
 
   void resync_ifetch_bookkeeping()
@@ -421,33 +413,6 @@ private:
     complete_stage_clean_ = false;
     rebuild_rob_mem_handles();
   }
-  void resync_lq_bookkeeping()
-  {
-    lq_occupied_.assign((std::size(LQ) + 63) / 64, 0);
-    lq_unissued_.assign((std::size(LQ) + 63) / 64, 0);
-    lq_ready_.assign((std::size(LQ) + 63) / 64, 0);
-    lq_pending_ready_.clear();
-    hmr_block_index_.clear();
-    lq_free_slots_ = static_cast<long>(std::size(LQ));
-    for (std::size_t idx = 0; idx < std::size(LQ); ++idx) {
-      if (LQ[idx].has_value()) {
-        lq_set_occupied(idx);
-        if (LQ[idx]->fetch_issued) {
-          hmr_block_index_[hmr_block_key(LQ[idx]->virtual_address)].push_back(static_cast<uint32_t>(idx));
-        }
-        if (!(LQ[idx]->forwarding_store_id == std::numeric_limits<uint64_t>::max() && !LQ[idx]->fetch_issued)) {
-          lq_clear_unissued(idx);
-        } else if (LQ[idx]->ready_time < current_time) {
-          lq_ready_[idx >> 6] |= (uint64_t{1} << (idx & 63));
-        } else {
-          lq_pending_ready_.emplace_back(LQ[idx]->ready_time, static_cast<uint32_t>(idx));
-        }
-      }
-    }
-    // promotion pops from the front in time order
-    std::sort(std::begin(lq_pending_ready_), std::end(lq_pending_ready_));
-    rebuild_rob_mem_handles();
-  }
 
 public:
   bool is_warmup() const { return warmup_; }
@@ -461,6 +426,7 @@ public:
   long decode_instruction();
   long dispatch_instruction();
   long schedule_instruction();
+  long schedule_instruction_any_order();
   long execute_instruction();
   long operate_lsq();
   long complete_inflight_instruction();

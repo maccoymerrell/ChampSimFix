@@ -349,3 +349,100 @@ SCENARIO("Ring buffer references are stable for an element's residency")
     }
   }
 }
+
+SCENARIO("A moved-from ring buffer is empty")
+{
+  GIVEN("A ring buffer with elements")
+  {
+    champsim::ring_buffer<int> source{4};
+    source.push_back(1);
+    source.push_back(2);
+
+    WHEN("It is move-constructed from")
+    {
+      champsim::ring_buffer<int> uut{std::move(source)};
+
+      THEN("The elements moved")
+      {
+        REQUIRE(std::size(uut) == 2);
+        REQUIRE(uut.front() == 1);
+        REQUIRE(uut.back() == 2);
+      }
+
+      THEN("The source holds nothing and can be iterated and cleared")
+      {
+        REQUIRE(std::size(source) == 0); // NOLINT(bugprone-use-after-move): the moved-from state is what is under test
+        REQUIRE(source.capacity() == 0);
+        REQUIRE(source.begin() == source.end());
+        source.clear();
+        REQUIRE(std::empty(source));
+      }
+    }
+
+    WHEN("It is move-assigned from")
+    {
+      champsim::ring_buffer<int> uut{2};
+      uut.push_back(9);
+      uut = std::move(source);
+
+      THEN("The elements moved and the source holds nothing")
+      {
+        REQUIRE(std::size(uut) == 2);
+        REQUIRE(uut.front() == 1);
+        REQUIRE(std::size(source) == 0); // NOLINT(bugprone-use-after-move)
+        REQUIRE(source.capacity() == 0);
+      }
+    }
+  }
+}
+
+SCENARIO("An unbounded ring buffer grows on any push")
+{
+  GIVEN("A full unbounded ring buffer whose contents wrap")
+  {
+    champsim::ring_buffer<int> uut{2};
+    uut.set_unbounded();
+    uut.push_back(1);
+    uut.push_back(2);
+    uut.pop_front();
+    uut.push_back(3);
+    REQUIRE(uut.full());
+
+    WHEN("More elements are pushed by each kind of push")
+    {
+      uut.push_back(4);
+      int five = 5;
+      uut.push_back(five);
+      uut.emplace_back(6);
+      uut.push_back(uut.front()); // an element of the buffer itself, across a growth or not
+
+      THEN("They are appended in order")
+      {
+        std::vector<int> seen(uut.begin(), uut.end());
+        REQUIRE_THAT(seen, Catch::Matchers::Equals(std::vector<int>{2, 3, 4, 5, 6, 2}));
+      }
+    }
+  }
+}
+
+SCENARIO("Inserting at the tail of a ring buffer returns the first inserted element")
+{
+  GIVEN("A ring buffer with elements")
+  {
+    champsim::ring_buffer<int> uut{2};
+    uut.push_back(1);
+
+    WHEN("A range is inserted at the end")
+    {
+      std::vector<int> more{7, 8, 9};
+      auto it = uut.insert(uut.end(), std::begin(more), std::end(more));
+
+      THEN("The iterator points at the first of them")
+      {
+        REQUIRE(*it == 7);
+        REQUIRE(std::distance(uut.begin(), it) == 1);
+        REQUIRE(std::size(uut) == 4);
+      }
+    }
+  }
+}

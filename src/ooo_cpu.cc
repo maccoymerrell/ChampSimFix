@@ -439,13 +439,56 @@ long O3_CPU::dispatch_instruction()
 
     available_dispatch_bandwidth.consume();
     ROB.back().ready_time = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : SCHEDULING_LATENCY);
+
+    // The in-order scheduler relies on ready times that never decrease along the ROB. A phase that
+    // shortens the scheduling latency (measured, then warmup) can dispatch an instruction that is ready
+    // before its elders; fall back to the full walk until the ROB is in order again.
+    if (ROB.back().ready_time < last_dispatch_ready_time_) {
+      schedule_in_order_ = false;
+    }
+    last_dispatch_ready_time_ = ROB.back().ready_time;
   }
 
   return available_dispatch_bandwidth.amount_consumed();
 }
 
+long O3_CPU::schedule_instruction_any_order()
+{
+  // The reference walk: every ROB entry is visited, a ready unscheduled one is scheduled wherever it
+  // sits, and every unexecuted one holds a scheduler slot.
+  champsim::bandwidth search_bw{SCHEDULER_SIZE};
+  int progress{0};
+  for (auto rob_it = std::begin(ROB); rob_it != std::end(ROB) && search_bw.has_remaining(); ++rob_it) {
+    if (!rob_it->scheduled && rob_it->ready_time <= current_time) {
+      unsigned long sources_to_allocate = std::count_if(rob_it->source_registers.begin(), rob_it->source_registers.end(),
+                                                        [&alloc = std::as_const(reg_allocator)](auto srcreg) { return !alloc.isAllocated(srcreg); });
+      if (reg_allocator.count_free_registers() < (sources_to_allocate + rob_it->destination_registers.size())) {
+        break;
+      }
+      do_scheduling(*rob_it);
+      candidate_set(exec_candidates_, rob_it.slot());
+      ++progress;
+    }
+
+    if (!rob_it->executed) {
+      search_bw.consume();
+    }
+  }
+
+  // Scheduled entries form a prefix again once the stragglers are scheduled; the in-order walk resumes then.
+  num_scheduled_ = std::distance(std::begin(ROB), std::find_if_not(std::begin(ROB), std::end(ROB), [](const auto& entry) { return entry.scheduled; }));
+  schedule_in_order_ = std::all_of(std::next(std::begin(ROB), num_scheduled_), std::end(ROB), [](const auto& entry) { return !entry.scheduled; })
+                       && std::is_sorted(std::next(std::begin(ROB), num_scheduled_), std::end(ROB),
+                                         [](const auto& lhs, const auto& rhs) { return lhs.ready_time < rhs.ready_time; });
+  return progress;
+}
+
 long O3_CPU::schedule_instruction()
 {
+  if (!schedule_in_order_) {
+    return schedule_instruction_any_order();
+  }
+
   // Scheduled entries form a strict ROB prefix; unscheduled entries keep
   // monotone ready_times. If the first unscheduled entry is absent or not yet
   // ready, the walk below has no side effects — skip it.
@@ -572,15 +615,25 @@ void O3_CPU::do_execution(ooo_model_instr& instr, std::size_t rob_slot)
   // slot is revalidated (a producer-waiting load may have been finished and
   // its slot reused via forwarding), so only slots still holding this
   // instruction's load are stamped.
-  for (const auto idx : handles.lq_slots) {
+  for (std::size_t handle = 0; handle < handles.lq_slots.size(); ++handle) {
+    const auto idx = handles.lq_slots[handle];
     auto& lq_entry = LQ[idx];
     if (lq_entry.has_value() && lq_entry->instr_id == instr.instr_id) {
       lq_entry->ready_time = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : EXEC_LATENCY);
       // Enroll issue candidates for readiness promotion; only unissued ones
-      // enroll. Enrollment times are monotone (current_time plus a constant),
-      // keeping the pending-queue promotion a FIFO pop.
+      // enroll. The pending queue is kept in time order so promotion is a pop
+      // from its front. Enrollment times are almost always nondecreasing
+      // (current_time plus a constant), making this an append; a phase that
+      // shortens the latency (measured, then warmup) is placed where it belongs.
       if ((lq_unissued_[idx >> 6] >> (idx & 63)) & 1U) {
-        lq_pending_ready_.emplace_back(lq_entry->ready_time, static_cast<uint32_t>(idx));
+        const std::pair pending{lq_entry->ready_time, static_cast<uint32_t>(idx)};
+        if (std::empty(lq_pending_ready_) || lq_pending_ready_.back().first <= pending.first) {
+          lq_pending_ready_.push_back(pending);
+        } else {
+          auto later = std::upper_bound(std::begin(lq_pending_ready_), std::end(lq_pending_ready_), pending,
+                                        [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+          lq_pending_ready_.insert(later, pending);
+        }
       }
     }
   }
@@ -588,7 +641,8 @@ void O3_CPU::do_execution(ooo_model_instr& instr, std::size_t rob_slot)
   // Mark this instruction's SQ entries as ready to translate. The recorded
   // pointers are valid: before do_execution runs, the store cannot have been
   // fetched, completed, or front-erased.
-  for (auto* sq_entry : handles.sq_entries) {
+  for (std::size_t handle = 0; handle < handles.sq_entries.size(); ++handle) {
+    auto* sq_entry = handles.sq_entries[handle];
     sq_entry->ready_time = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : EXEC_LATENCY);
   }
 
@@ -658,7 +712,7 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
     // Record only the live slot; a slot freed by immediate forwarding above
     // (possibly reused by a later op) must not appear in the handle list.
     if (live) {
-      handles.lq_slots.push_back(static_cast<uint16_t>(lq_idx));
+      handles.lq_slots.push_back(static_cast<uint32_t>(lq_idx));
     }
   }
 
@@ -711,8 +765,8 @@ long O3_CPU::operate_lsq()
 
   champsim::bandwidth load_bw{LQ_WIDTH};
 
-  // Promote pending candidates whose ready_time has passed (a FIFO pop:
-  // enrollment times are monotone). The bit may have been cleared since
+  // Promote pending candidates whose ready_time has passed (a pop from the
+  // front: the queue is kept in time order). The bit may have been cleared since
   // enrollment (issued via forwarding, or the entry left the LQ) — promote
   // only candidates still unissued.
   while (!std::empty(lq_pending_ready_) && lq_pending_ready_.front().first < current_time) {
@@ -724,20 +778,17 @@ long O3_CPU::operate_lsq()
   }
 
   // The ready set is exactly the candidates a full scan would act on, in slot
-  // order. All loads target the same L1D read queue, undrained in this loop,
-  // so once one admission is rejected every later attempt this cycle fails
-  // identically — stop at the first rejection, as hardware would. Queue
-  // accounting stays in the channel's add_rq path (full-queue counters read
-  // as cycles-blocked).
-  bool rq_rejected = false;
-  for (std::size_t word = 0; word < std::size(lq_ready_) && load_bw.has_remaining() && !rq_rejected; ++word) {
+  // order. Every one of them is offered to the channel, as the scan offered
+  // them: a rejected load does not stop the ones behind it, so the channel
+  // sees the same requests (and counts the same rejections) and a channel
+  // that admits per packet behaves the same.
+  for (std::size_t word = 0; word < std::size(lq_ready_) && load_bw.has_remaining(); ++word) {
     for (uint64_t bits = lq_ready_[word]; bits != 0 && load_bw.has_remaining(); bits &= bits - 1) {
       const std::size_t idx = word * 64 + static_cast<std::size_t>(__builtin_ctzll(bits));
       auto& lq_entry = LQ[idx];
       auto success = execute_load(*lq_entry);
       if (!success) {
-        rq_rejected = true;
-        break;
+        continue;
       }
       load_bw.consume();
       lq_entry->fetch_issued = true;

@@ -643,22 +643,6 @@ bool DRAM_CHANNEL::insert_wq(request_type entry)
   return false;
 }
 
-void DRAM_CHANNEL::resync_counters()
-{
-  auto occupied = [](const auto& entry) {
-    return entry.has_value();
-  };
-  auto unchecked = [](const auto& entry) {
-    return entry.has_value() && !entry->forward_checked;
-  };
-  rq_occupancy_ct = std::count_if(std::cbegin(RQ), std::cend(RQ), occupied);
-  wq_occupancy_ct = std::count_if(std::cbegin(WQ), std::cend(WQ), occupied);
-  rq_unchecked_ct = std::count_if(std::cbegin(RQ), std::cend(RQ), unchecked);
-  wq_unchecked_ct = std::count_if(std::cbegin(WQ), std::cend(WQ), unchecked);
-  valid_bank_count = std::count_if(std::cbegin(bank_request), std::cend(bank_request), [](const auto& b) { return b.valid; });
-  refresh_pending_banks = std::count_if(std::cbegin(bank_request), std::cend(bank_request), [](const auto& b) { return b.need_refresh || b.under_refresh; });
-}
-
 bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::modules::channel_module* ul)
 {
   auto& channel = channels[address_mapping.get_channel(packet.address)];

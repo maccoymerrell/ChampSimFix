@@ -41,8 +41,8 @@ namespace champsim
  *
  * Capacity: set_capacity() fixes the capacity while empty; push_back on a full
  * buffer is a precondition violation (assert), so admission must be gated by
- * full()/size(). The _grow calls instead enlarge the store (amortized doubling)
- * for queues with no modeled bound.
+ * full()/size(). The _grow calls instead enlarge the store (amortized doubling),
+ * and after set_unbounded() every push does, for queues with no modeled bound.
  *
  * Iterator and reference invalidation:
  *  - push_back/emplace_back: invalidate nothing (the store never reallocates).
@@ -66,9 +66,13 @@ class ring_buffer
   // Cached storage_.size(): libstdc++'s std::vector::size() (a _M_finish −
   // _M_start pointer subtraction) profiled as ~3% of run time on the hottest
   // scans, which begin()/end() redo every step. Derived state, written only
-  // where storage_ is (re)sized — set_capacity() and reserve() are its sole
-  // assigners, so it cannot desync; debug builds assert the invariant there.
+  // where storage_ is (re)sized or moved from — set_capacity(), reserve() and
+  // the move operations — so it cannot desync; debug builds assert the
+  // invariant where it is resized.
   std::size_t capacity_ = 0;
+  // An unbounded buffer enlarges its store when a push finds it full; a bounded
+  // one (the default) treats that as a precondition violation.
+  bool unbounded_ = false;
 
   std::size_t physical(std::size_t logical) const
   {
@@ -207,6 +211,32 @@ public:
   ring_buffer() = default;
   explicit ring_buffer(size_type capacity) { set_capacity(capacity); }
 
+  ring_buffer(const ring_buffer&) = default;
+  ring_buffer& operator=(const ring_buffer&) = default;
+  // A moved-from buffer is empty with no capacity, as a moved-from vector is.
+  ring_buffer(ring_buffer&& other) noexcept
+      : storage_(std::move(other.storage_)), head_(std::exchange(other.head_, 0)), count_(std::exchange(other.count_, 0)),
+        capacity_(std::exchange(other.capacity_, 0)), unbounded_(other.unbounded_)
+  {
+    other.storage_.clear();
+  }
+  ring_buffer& operator=(ring_buffer&& other) noexcept
+  {
+    if (this != &other) {
+      storage_ = std::move(other.storage_);
+      other.storage_.clear();
+      head_ = std::exchange(other.head_, 0);
+      count_ = std::exchange(other.count_, 0);
+      capacity_ = std::exchange(other.capacity_, 0);
+      unbounded_ = other.unbounded_;
+    }
+    return *this;
+  }
+  ~ring_buffer() = default;
+
+  /** Let every push enlarge the store when full: for queues with no modeled bound. */
+  void set_unbounded() { unbounded_ = true; }
+
   /** Fix the capacity. May only be called while the buffer is empty. */
   void set_capacity(size_type capacity)
   {
@@ -278,20 +308,24 @@ public:
 
   void push_back(const T& value)
   {
-    assert(!full());
+    if (full()) {
+      assert(unbounded_);
+      push_back_grow(value);
+      return;
+    }
     storage_[physical(count_)] = value;
     ++count_;
   }
   void push_back(T&& value)
   {
-    assert(!full());
+    make_room();
     storage_[physical(count_)] = std::move(value);
     ++count_;
   }
   template <typename... Args>
   reference emplace_back(Args&&... args)
   {
-    assert(!full());
+    make_room();
     auto& slot = storage_[physical(count_)];
     slot.emplace(std::forward<Args>(args)...);
     ++count_;
@@ -305,7 +339,12 @@ public:
    */
   void push_back_grow(const T& value)
   {
-    grow_if_full();
+    if (full()) {
+      T copy{value}; // value may be an element of this buffer, which growing relocates
+      grow_if_full();
+      push_back(std::move(copy));
+      return;
+    }
     push_back(value);
   }
   void push_back_grow(T&& value)
@@ -356,10 +395,11 @@ public:
   {
     assert(pos.pos_ == count_);
     (void)pos;
+    const auto first_inserted = static_cast<difference_type>(count_);
     for (; first != last; ++first) {
       push_back_grow(*first);
     }
-    return end();
+    return begin() + first_inserted;
   }
 
   /**
@@ -394,6 +434,14 @@ public:
   }
 
 private:
+  // A full bounded buffer cannot take another element; an unbounded one grows.
+  void make_room()
+  {
+    if (full()) {
+      assert(unbounded_);
+      grow_if_full();
+    }
+  }
   void grow_if_full()
   {
     if (full()) {

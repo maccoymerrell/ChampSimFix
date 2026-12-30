@@ -360,7 +360,7 @@ public:
     // Hoisted invariants for the per-cycle path
     tag_check_window_limit_ = champsim::to_underlying(MAX_TAG) * static_cast<long>(HIT_LATENCY / clock_period);
     set_index_shift_ = static_cast<unsigned>(champsim::to_underlying(OFFSET_BITS));
-    set_index_mask_ = NUM_SET - 1;
+    set_index_mask_ = (uint64_t{1} << champsim::lg2(NUM_SET)) - 1; // the low lg2(NUM_SET) bits, whatever NUM_SET is
     // Admission is clamped to the window limit; translation-completion moves can
     // add up to the MSHR_SIZE-throttled backlog on top, so seed with that
     // headroom (the moves use the growing push and never assert regardless).

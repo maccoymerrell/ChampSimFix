@@ -48,11 +48,12 @@ champsim::channel::channel(champsim::modules::ModuleBuilder builder)
 {
   // Request queues are admission-gated at their configured sizes. Responses
   // have no modeled bound, so the returned queue starts at a heuristic capacity
-  // and grows on demand (producers use push_back_grow()/emplace_back_grow()).
+  // and grows on demand, whichever push its producers use.
   RQ.set_capacity(::initial_queue_capacity(RQ_SIZE));
   PQ.set_capacity(::initial_queue_capacity(PQ_SIZE));
   WQ.set_capacity(::initial_queue_capacity(WQ_SIZE));
   returned.set_capacity(2 * (RQ.capacity() + PQ.capacity() + WQ.capacity()) + 8);
+  returned.set_unbounded();
 }
 
 template <typename R>

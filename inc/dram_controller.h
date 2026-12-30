@@ -131,7 +131,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
 private:
   // Private so no outside mutation can desync the incrementally maintained
   // counters (below). Inspect via rq()/wq()/bank_requests(); mutate via
-  // insert_rq()/insert_wq() or modify_rq()/modify_wq().
+  // insert_rq()/insert_wq().
   queue_type WQ;
   queue_type RQ;
 
@@ -183,17 +183,14 @@ private:
   std::size_t write_low_wm_ = 0;
 
   // Incrementally maintained counters: O(1) reads replacing a full-capacity
-  // scan per cycle. All mutation flows through member functions (or
-  // modify_*/resync_counters), so they cannot desync.
+  // scan per cycle. All mutation flows through member functions, so they
+  // cannot desync.
   long rq_occupancy_ct = 0;       // RQ slots with has_value
   long wq_occupancy_ct = 0;       // WQ slots with has_value
   long rq_unchecked_ct = 0;       // occupied RQ slots with !forward_checked
   long wq_unchecked_ct = 0;       // occupied WQ slots with !forward_checked
   long valid_bank_count = 0;      // bank_request entries with valid
   long refresh_pending_banks = 0; // bank_request entries with need_refresh || under_refresh
-
-  // Recompute every counter from the underlying structures.
-  void resync_counters();
 
 public:
   // Inspection
@@ -205,22 +202,6 @@ public:
   // slot; false if the queue is full. Counters are maintained.
   bool insert_rq(request_type entry);
   bool insert_wq(request_type entry);
-
-  // Apply an arbitrary mutation, then re-derive the counters. Note:
-  // bank_request holds iterators into the queues, so entries referenced by
-  // in-flight bank requests must not be relocated.
-  template <typename F>
-  void modify_rq(F&& fn)
-  {
-    std::forward<F>(fn)(RQ);
-    resync_counters();
-  }
-  template <typename F>
-  void modify_wq(F&& fn)
-  {
-    std::forward<F>(fn)(WQ);
-    resync_counters();
-  }
 
   using stats_type = dram_stats;
   stats_type sim_stats;
