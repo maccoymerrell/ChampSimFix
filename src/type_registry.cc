@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +31,12 @@ namespace
 std::pair<double, std::string> parse_number_and_suffix(const std::string& s)
 {
   std::size_t pos = 0;
-  double value = std::stod(s, &pos);
+  double value = 0;
+  try {
+    value = std::stod(s, &pos);
+  } catch (const std::exception&) {
+    throw std::invalid_argument(fmt::format("'{}' does not start with a number", s));
+  }
   return {value, s.substr(pos)};
 }
 
@@ -54,6 +60,10 @@ std::any parse_frequency(const json& val)
   auto s = val.get<std::string>();
   auto [value, suffix] = parse_number_and_suffix(s);
   auto multiplier = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}, {"T", 1000000000000LL}}, s));
+  if (!(value > 0)) {
+    fmt::print("[TYPE_REGISTRY] ERROR: a frequency must be positive, got '{}'\n", s);
+    std::exit(-1);
+  }
   auto ps = static_cast<int64_t>(std::round(1e12 / (value * multiplier)));
   return champsim::chrono::picoseconds{ps};
 }

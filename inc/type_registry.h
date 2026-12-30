@@ -9,10 +9,13 @@
 #define TYPE_REGISTRY_H
 
 #include <any>
+#include <cstdlib>
+#include <exception>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
+#include <fmt/core.h>
 #include <nlohmann/json.hpp>
 
 namespace champsim
@@ -34,14 +37,15 @@ public:
   static void register_kind(kind k, converter_fn fn) { kind_registry_map()[k] = std::move(fn); }
 
   // Convert any JSON value to a typed std::any: single-key typed object -> its type-key
-  // converter, else dispatch on JSON kind. Returns true on success.
+  // converter, else dispatch on JSON kind. Returns true on success. A value its converter
+  // cannot read is a configuration error: it is reported, and the run stops.
   static bool try_convert(const nlohmann::json& val, std::any& out)
   {
     if (val.is_object() && val.size() == 1) {
       auto it = val.begin();
       auto reg_it = type_registry_map().find(it.key());
       if (reg_it != type_registry_map().end()) {
-        out = reg_it->second(it.value());
+        out = convert_or_exit(reg_it->second, it.value(), val);
         return true;
       }
     }
@@ -51,7 +55,7 @@ public:
     auto reg_it = kind_registry_map().find(*k);
     if (reg_it == kind_registry_map().end())
       return false;
-    out = reg_it->second(val);
+    out = convert_or_exit(reg_it->second, val, val);
     return true;
   }
 
@@ -68,6 +72,16 @@ public:
   };
 
 private:
+  static std::any convert_or_exit(const converter_fn& convert, const nlohmann::json& value, const nlohmann::json& written)
+  {
+    try {
+      return convert(value);
+    } catch (const std::exception& e) {
+      fmt::print("[TYPE_REGISTRY] ERROR: cannot read the configuration value {}: {}\n", written.dump(), e.what());
+      std::exit(-1);
+    }
+  }
+
   static std::optional<kind> kind_of(const nlohmann::json& v)
   {
     if (v.is_null())
