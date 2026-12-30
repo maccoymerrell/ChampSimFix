@@ -425,7 +425,7 @@ void CACHE::admit_tag_check(tag_lookup_type&& entry)
     // owes a translation request.
     entry.event_cycle = champsim::chrono::clock::time_point::max();
     ++untranslated_pending_issue_;
-    untranslated_tag_check.push_back_grow(std::move(entry));
+    translation_stash.push_back_grow(std::move(entry));
   } else {
     // Already translated (or a non-translating cache such as a TLB): the tag
     // check is timed from admission, event_cycle already == now + HIT_LATENCY.
@@ -440,7 +440,7 @@ long CACHE::poll_cycle()
   // MSHR-only-pending state is skippable — the wake event is an arrival on
   // lower_level->get_returned(), which is re-checked here every cycle.
   const bool idle = std::empty(lower_level->get_returned()) && (lower_translate == nullptr || std::empty(lower_translate->get_returned()))
-                    && std::empty(inflight_fills) && std::empty(inflight_tag_check) && std::empty(untranslated_tag_check) && std::empty(internal_PQ)
+                    && std::empty(inflight_fills) && std::empty(inflight_tag_check) && std::empty(translation_stash) && std::empty(internal_PQ)
                     && std::all_of(std::cbegin(upper_levels), std::cend(upper_levels),
                                    [](auto* ul) { return std::empty(ul->get_rq()) && std::empty(ul->get_wq()) && std::empty(ul->get_pq()); });
   if (!idle) {
@@ -499,7 +499,7 @@ long CACHE::operate()
   // entry of a non-translating cache) are always admissible. Reading live
   // occupancy keeps the buffer bounded across the source queues drained here.
   auto can_admit = [this](const auto& entry) {
-    return entry.is_translated || lower_translate == nullptr || std::size(untranslated_tag_check) < static_cast<std::size_t>(MSHR_SIZE);
+    return entry.is_translated || lower_translate == nullptr || std::size(translation_stash) < static_cast<std::size_t>(MSHR_SIZE);
   };
   [[maybe_unused]] std::vector<long long> channels_bandwidth_consumed{};
 
@@ -514,7 +514,7 @@ long CACHE::operate()
   // Boundary between entries parked before this cycle and those admitted below.
   // develop issues this cycle's fresh admissions before older retries, so match
   // that order when the translation RQ is bandwidth-limited.
-  const auto pre_admit_untranslated = std::size(untranslated_tag_check);
+  const auto pre_admit_untranslated = std::size(translation_stash);
   if (std::any_of(std::begin(upper_levels), std::end(upper_levels), [](auto* ul) { return ul->has_pending(); })) {
     const champsim::bandwidth::maximum_type per_upper_bandwidth =
         std::size(upper_levels) >= 1
@@ -542,11 +542,11 @@ long CACHE::operate()
   // exactly the entries this walk acts on, so when it is zero the walk is a
   // no-op.
   if (lower_translate != nullptr && untranslated_pending_issue_ > 0) {
-    for (std::size_t i = pre_admit_untranslated; i < std::size(untranslated_tag_check); ++i) {
-      issue_translation(untranslated_tag_check[i]);
+    for (std::size_t i = pre_admit_untranslated; i < std::size(translation_stash); ++i) {
+      issue_translation(translation_stash[i]);
     }
     for (std::size_t i = 0; i < pre_admit_untranslated; ++i) {
-      issue_translation(untranslated_tag_check[i]);
+      issue_translation(translation_stash[i]);
     }
   }
 
@@ -571,9 +571,9 @@ long CACHE::operate()
   impl_prefetcher_cycle_operate();
 
   if constexpr (champsim::debug_print) {
-    fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} untranslated: {} channel consumed: {} pq consumed {} unused consume bw {}\n", NAME,
+    fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} stash remaining: {} channel consumed: {} pq consumed {} unused consume bw {}\n", NAME,
                __func__, current_time.time_since_epoch() / clock_period, tag_check_bw.amount_consumed(), std::size(inflight_tag_check),
-               std::size(untranslated_tag_check), channels_bandwidth_consumed, pq_bandwidth_consumed, initiate_tag_bw.amount_remaining());
+               std::size(translation_stash), channels_bandwidth_consumed, pq_bandwidth_consumed, initiate_tag_bw.amount_remaining());
   }
 
   return progress + fill_bw.amount_consumed() + initiate_tag_bw.amount_consumed() + tag_check_bw.amount_consumed();
@@ -705,7 +705,7 @@ void CACHE::finish_translation(const response_type& packet)
   // A physically-indexed tag check cannot begin until translation resolves the
   // physical set index, so time it from translation completion, not admission.
   const auto tag_check_ready = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY);
-  auto complete_translation = [p_page = champsim::page_number{packet.data}, tag_check_ready, this](auto& entry) {
+  auto mark_translated = [p_page = champsim::page_number{packet.data}, tag_check_ready, this](auto& entry) {
     [[maybe_unused]] auto old_address = entry.address;
     entry.address = champsim::address{champsim::splice(p_page, champsim::page_offset{entry.v_address})}; // translated address
     entry.is_translated = true;                                                                          // This entry is now translated
@@ -715,9 +715,8 @@ void CACHE::finish_translation(const response_type& packet)
     }
 
     if constexpr (champsim::debug_print) {
-      fmt::print("[{}_TRANSLATE] finish_translation old: {} paddr: {} vaddr: {} type: {} cycle: {} ready: {}\n", this->NAME, old_address, entry.address,
-                 entry.v_address, access_type_names.at(champsim::to_underlying(entry.type)), this->current_time.time_since_epoch() / this->clock_period,
-                 entry.event_cycle.time_since_epoch() / this->clock_period);
+      fmt::print("[{}_TRANSLATE] finish_translation old: {} paddr: {} vaddr: {} type: {} cycle: {}\n", this->NAME, old_address, entry.address,
+                 entry.v_address, access_type_names.at(champsim::to_underlying(entry.type)), this->current_time.time_since_epoch() / this->clock_period);
     }
   };
 
@@ -725,12 +724,12 @@ void CACHE::finish_translation(const response_type& packet)
   // and move it into inflight_tag_check. Both operations are order-preserving and
   // every append is stamped current_time + HIT_LATENCY (nondecreasing across
   // cycles), so inflight_tag_check stays in event_cycle order.
-  auto matched_end = champsim::stable_partition_small(std::begin(untranslated_tag_check), std::end(untranslated_tag_check), matches_vpage);
-  std::for_each(std::begin(untranslated_tag_check), matched_end, [&](auto& entry) {
-    complete_translation(entry);
+  auto matched_end = champsim::stable_partition_small(std::begin(translation_stash), std::end(translation_stash), matches_vpage);
+  std::for_each(std::begin(translation_stash), matched_end, [&](auto& entry) {
+    mark_translated(entry);
     inflight_tag_check.push_back_grow(std::move(entry));
   });
-  untranslated_tag_check.erase(std::begin(untranslated_tag_check), matched_end);
+  translation_stash.erase(std::begin(translation_stash), matched_end);
 }
 
 void CACHE::issue_translation(tag_lookup_type& q_entry)
@@ -991,7 +990,7 @@ void CACHE::print_deadlock()
 
   champsim::range_print_deadlock(MSHR, NAME + "_MSHR", mshr_write, mshr_pack);
   champsim::range_print_deadlock(inflight_tag_check, NAME + "_tags", tag_check_write, tag_check_pack);
-  champsim::range_print_deadlock(untranslated_tag_check, NAME + "_translation", tag_check_write, tag_check_pack);
+  champsim::range_print_deadlock(translation_stash, NAME + "_translation", tag_check_write, tag_check_pack);
 
   std::string_view q_writer{"instr_id: {} address: {} v_addr: {} type: {} translated: {}"};
   auto q_entry_pack = [](const auto& entry) {

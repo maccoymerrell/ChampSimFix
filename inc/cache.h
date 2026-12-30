@@ -127,7 +127,7 @@ private:
   // Route a tag-lookup entry to the correct pipeline stage. Gating on
   // (lower_translate != nullptr && !is_translated) confines the additive timing
   // to physically-indexed data caches: such untranslated entries park in
-  // untranslated_tag_check with no event_cycle (stamped later by
+  // translation_stash with no event_cycle (stamped later by
   // finish_translation); everything else enters inflight_tag_check timed from
   // admission (event_cycle = admission + HIT_LATENCY).
   void admit_tag_check(tag_lookup_type&& entry);
@@ -198,7 +198,7 @@ private:
   // PIPT TIMING INVARIANT: an untranslated entry in a translating cache is never
   // placed here until translation completes (the physical set index doesn't
   // exist before then), so translation latency is additive, never hidden under
-  // HIT_LATENCY; until then it waits in untranslated_tag_check.
+  // HIT_LATENCY; until then it waits in translation_stash.
   champsim::latency_queue<tag_lookup_type, champsim::member_ready_time<&tag_lookup_type::event_cycle>> inflight_tag_check{};
   // UNTRANSLATED tag-check staging buffer: entries awaiting their physical
   // address. They carry NO event_cycle (max() sentinel) and are never
@@ -206,7 +206,7 @@ private:
   // finish_translation stamps event_cycle and moves matched entries into
   // inflight_tag_check. New admissions are throttled at MSHR_SIZE occupancy
   // (backpressure on slow translation); entries compact front-anchored.
-  champsim::ring_buffer<tag_lookup_type> untranslated_tag_check{};
+  champsim::ring_buffer<tag_lookup_type> translation_stash{};
 
   std::vector<champsim::modules::prefetcher*> pref_module_pimpl;
   std::vector<champsim::modules::replacement*> repl_module_pimpl;
@@ -370,7 +370,7 @@ public:
     internal_PQ.set_capacity(PQ_SIZE);
     // Throttled at MSHR_SIZE occupancy, plus at most one cycle's MAX_TAG
     // admissions before the throttle is re-read; growing push covers bursts.
-    untranslated_tag_check.set_capacity(static_cast<std::size_t>(MSHR_SIZE) + static_cast<std::size_t>(champsim::to_underlying(MAX_TAG)));
+    translation_stash.set_capacity(static_cast<std::size_t>(MSHR_SIZE) + static_cast<std::size_t>(champsim::to_underlying(MAX_TAG)));
     for (auto type : pref_activate_mask)
       pref_activate_lut_[static_cast<std::size_t>(champsim::to_underlying(type))] = true;
 
