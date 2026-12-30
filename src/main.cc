@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <set>
@@ -41,7 +42,6 @@
 namespace champsim
 {
 std::vector<phase_stats> main(modules::environment_module& env);
-void assign_identities(modules::environment_module& env);
 } // namespace champsim
 
 // Collect all $varname references from a JSON document (recursive).
@@ -162,8 +162,9 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
                                      "The number of instructions in the detailed phase. If not specified, run to the end of the trace.");
   deprec_sim_instr_option =
       app2.add_option("--simulation_instructions", simulation_instructions, "[deprecated] use --simulation-instructions instead")->excludes(sim_instr_option);
+  std::map<std::string, CLI::Option*> dynamic_cli_options;
   for (auto& [vn, val] : dynamic_cli_vars)
-    app2.add_option("--" + vn, val, "Config variable: $" + vn);
+    dynamic_cli_options[vn] = app2.add_option("--" + vn, val, "Config variable: $" + vn);
   json_option =
       app2.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
 
@@ -203,17 +204,34 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   if (hide_heartbeat) {
     config_json["hide_heartbeat"] = true;
   }
-  // Populate dynamic $-variables collected from the config; coerce to numeric where possible
+  // Populate dynamic $-variables collected from the config. A variable given on the command line is coerced
+  // to a number where the whole string is one; a variable not given falls back to the root config key of the
+  // same name. A variable with neither is left out, so the environment reports it as unresolved.
   for (auto& [vn, val] : dynamic_cli_vars) {
-    try {
-      cli_args[vn] = std::stoll(val);
+    if (dynamic_cli_options.at(vn)->count() == 0) {
+      const auto root_value = config_json.is_object() ? config_json.find(vn) : config_json.end();
+      const bool is_literal = root_value != config_json.end() && !root_value->is_structured() && !root_value->is_null()
+                              && !(root_value->is_string() && !root_value->get<std::string>().empty() && root_value->get<std::string>().front() == '$');
+      if (is_literal)
+        cli_args[vn] = *root_value;
       continue;
-    } catch (...) {
+    }
+    std::size_t parsed = 0;
+    try {
+      auto as_integer = std::stoll(val, &parsed);
+      if (parsed == val.size()) {
+        cli_args[vn] = as_integer;
+        continue;
+      }
+    } catch (const std::exception&) {
     }
     try {
-      cli_args[vn] = std::stod(val);
-      continue;
-    } catch (...) {
+      auto as_real = std::stod(val, &parsed);
+      if (parsed == val.size()) {
+        cli_args[vn] = as_real;
+        continue;
+      }
+    } catch (const std::exception&) {
     }
     cli_args[vn] = val;
   }

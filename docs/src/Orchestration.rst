@@ -199,9 +199,9 @@ the environment validates at startup. Each controller owns its own phase plan an
 independently: the run aborts if *any* controller aborts and ends once *every* controller is
 DONE.
 
-When a configuration declares no controller, the orchestrator creates a default
-``PHASE_CONTROLLER`` and the ``-w``/``-i`` CLI options define the phases — this is the
-legacy environment's path.
+The legacy environment always creates one ``PHASE_CONTROLLER`` whose phases are defined by
+the ``-w``/``-i`` CLI options. An explicit configuration must declare at least one
+controller; a run without one is an error.
 
 ------------------------------------------
 Hooks and Listeners
@@ -239,8 +239,10 @@ change per run without editing the configuration::
 
     {"name": "heartbeat", "module": "listener", "model": "HEARTBEAT", "frequency": "$hb_freq"}
 
-then ``--hb_freq 1000000``. There is no separate switch for choosing listeners; declaring them
-is how you choose them.
+then ``--hb_freq 1000000``. A ``$var`` that is not given on the command line takes the value of
+the root-level configuration key of the same name (so ``"hb_freq": 1000000`` at the root is its
+default); with neither, the run stops with an error naming the variable. There is no separate
+switch for choosing listeners; declaring them is how you choose them.
 
 The legacy configuration format has no place to declare one, so it builds a ``HEARTBEAT`` of
 its own — the classic ChampSim behaviour, where every run prints progress. Its interval comes

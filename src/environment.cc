@@ -62,7 +62,8 @@ void resolve_var(const std::string& val_str, const std::string& key, const std::
 {
   std::string vn = var_name(val_str);
   if (!cli_args.contains(vn)) {
-    fmt::print("[ENVIRONMENT] ERROR: $-variable '{}' not found in CLI args (used in '{}' param '{}')\n", vn, mod_name, key);
+    fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used in '{1}' param '{2}') was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, mod_name,
+               key);
     std::exit(-1);
   }
   add_param(builder, key, cli_args[vn], mod_name, modules_by_name, module_interfaces, cli_args);
