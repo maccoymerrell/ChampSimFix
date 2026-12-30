@@ -26,6 +26,7 @@
 #include "champsim.h"
 #include "chrono.h"
 #include "modules.h"
+#include "page_table.h"
 
 class MEMORY_CONTROLLER;
 
@@ -34,8 +35,7 @@ using pte_entry = champsim::data::size<long long, std::ratio<8>>;
 class VirtualMemory : public champsim::modules::vmem_module
 {
 private:
-  std::map<std::pair<uint32_t, champsim::page_number>, champsim::page_number> vpage_to_ppage_map;
-  std::map<std::tuple<uint32_t, uint32_t, champsim::address_slice<champsim::dynamic_extent>>, champsim::address> page_table;
+  std::map<uint32_t, champsim::page_table> page_tables; // by address space
   std::optional<uint64_t> randomization_seed;
   champsim::modules::memory_controller_module* dram;
 
@@ -54,6 +54,7 @@ private:
 
   [[nodiscard]] champsim::buddy_allocator all_frames() const;
   champsim::page_number allocate_page(uint32_t cpu_num, std::size_t level, uint64_t index);
+  champsim::page_table& get_page_table(uint32_t cpu_num);
 
 public:
   /**

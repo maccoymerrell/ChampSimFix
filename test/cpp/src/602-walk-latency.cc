@@ -35,10 +35,10 @@ SCENARIO("The issued steps incur appropriate latencies")
 
     if (level == 5) {
       (void)vmem.va_to_pa(0, champsim::page_number{access_address});
-      for (unsigned i = 0; i < 4; ++i)
+      for (unsigned i = 1; i < 4; ++i)
         (void)vmem.get_pte_pa(0, champsim::page_number{access_address}, i);
     } else {
-      for (unsigned i = 0; i < level; ++i)
+      for (unsigned i = 1; i < level; ++i)
         (void)vmem.get_pte_pa(0, champsim::page_number{access_address}, i);
     }
 

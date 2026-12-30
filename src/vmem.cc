@@ -84,43 +84,52 @@ champsim::page_number VirtualMemory::allocate_page(uint32_t cpu_num, std::size_t
 
 std::size_t VirtualMemory::available_ppages() const { return free_frames.available_pages(); }
 
+champsim::page_table& VirtualMemory::get_page_table(uint32_t cpu_num)
+{
+  return page_tables.try_emplace(cpu_num, static_cast<std::size_t>(pte_page_size.count()), pt_levels).first->second;
+}
+
 std::pair<champsim::page_number, champsim::chrono::clock::duration> VirtualMemory::va_to_pa(uint32_t cpu_num, champsim::page_number vaddr)
 {
-  auto [ppage, fault] = vpage_to_ppage_map.try_emplace({cpu_num, champsim::page_number{vaddr}});
+  auto& page_table = get_page_table(cpu_num);
+  const auto found = page_table.find(vaddr);
+  const bool fault = !found.has_value();
 
   // this vpage doesn't yet have a ppage mapping
+  const auto ppage = fault ? allocate_page(cpu_num, 0, vaddr.to<uint64_t>()) : found->ppage;
   if (fault) {
-    ppage->second = allocate_page(cpu_num, 0, vaddr.to<uint64_t>());
+    page_table.insert(vaddr, ppage);
   }
 
   auto penalty = fault ? minor_fault_penalty : champsim::chrono::clock::duration::zero();
 
   if constexpr (champsim::debug_print) {
-    fmt::print("[VMEM] {} paddr: {} vpage: {} fault: {}\n", __func__, ppage->second, champsim::page_number{vaddr}, fault);
+    fmt::print("[VMEM] {} paddr: {} vpage: {} fault: {}\n", __func__, ppage, champsim::page_number{vaddr}, fault);
   }
 
-  return std::pair{ppage->second, penalty};
+  return std::pair{ppage, penalty};
 }
 
 std::pair<champsim::address, champsim::chrono::clock::duration> VirtualMemory::get_pte_pa(uint32_t cpu_num, champsim::page_number vaddr, std::size_t level)
 {
-  const champsim::address_slice table{champsim::dynamic_extent{champsim::address::bits, shamt(level + 1)}, vaddr};
-  auto [ppage, fault] = page_table.try_emplace({cpu_num, level, table});
+  auto& location = get_page_table(cpu_num).table_location(vaddr, level);
+  const bool fault = !location.has_value();
 
   // this PTE doesn't yet have a mapping
   if (fault) {
     if (champsim::page_offset{next_pte_page} == champsim::page_offset{0}) {
+      const champsim::address_slice table{champsim::dynamic_extent{champsim::address::bits, shamt(level + 1)}, vaddr};
       active_pte_page = allocate_page(cpu_num, level, table.to<uint64_t>());
     }
-    ppage->second = champsim::address{champsim::splice(active_pte_page, next_pte_page)};
+    location = champsim::address{champsim::splice(active_pte_page, next_pte_page)};
     next_pte_page++;
   }
 
   auto offset = get_offset(vaddr, level);
   champsim::address paddr{
-      champsim::splice(ppage->second, champsim::address_slice{champsim::dynamic_extent{champsim::data::bits{champsim::lg2(pte_entry::byte_multiple)},
-                                                                                       static_cast<std::size_t>(champsim::lg2(pte_page_size.count()))},
-                                                              offset})};
+      champsim::splice(*location, champsim::address_slice{champsim::dynamic_extent{champsim::data::bits{champsim::lg2(pte_entry::byte_multiple)},
+                                                                                   static_cast<std::size_t>(champsim::lg2(pte_page_size.count()))},
+                                                          offset})};
   if constexpr (champsim::debug_print) {
     fmt::print("[VMEM] {} paddr: {} vaddr: {} pt_page_offset: {} translation_level: {} fault: {}\n", __func__, paddr, vaddr, offset, level, fault);
   }
