@@ -100,7 +100,7 @@ public:
   bulk_tracereader(champsim::origin origin, std::string tf) : origin_(origin), trace_file(tf) {}
   bulk_tracereader(champsim::origin origin, F&& file) : origin_(origin), trace_file(std::move(file)) {}
 
-  [[nodiscard]] bool eof() const { return trace_file.eof() && std::empty(instr_buffer); }
+  [[nodiscard]] bool eof() const { return trace_file.eof() && std::size(instr_buffer) <= refresh_thresh; }
 };
 
 ooo_model_instr apply_branch_target(ooo_model_instr branch, const ooo_model_instr& target);
