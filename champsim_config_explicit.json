@@ -19,13 +19,12 @@
       "match_offset_bits": true
     },
     {
-      "_comment": "The channel into the memory controller is unbounded (the largest value there is); the controller's own queues are the limit.",
       "name": "LLC_DRAM_channel",
       "module": "channel",
       "model": "DEFAULT_CHANNEL",
-      "rq_size": 18446744073709551615,
-      "wq_size": 18446744073709551615,
-      "pq_size": 18446744073709551615,
+      "rq_size": 64,
+      "wq_size": 64,
+      "pq_size": 64,
       "offset_bits": {"bits": "6"},
       "match_offset_bits": false
     },
@@ -356,7 +355,7 @@
       "lower_level": "@cpu0_L2C_LLC_channel",
       "lower_translate": "@cpu0_L2C_cpu0_STLB_channel",
       "children": [
-        {"name": "cpu0_L2C_prefetcher", "module": "prefetcher", "model": "spp_dev"},
+        {"name": "cpu0_L2C_prefetcher", "module": "prefetcher", "model": "ip_stride", "degree": 4},
         {"name": "cpu0_L2C_replacement", "module": "replacement", "model": "lru"}
       ]
     },
