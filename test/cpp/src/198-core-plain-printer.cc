@@ -135,7 +135,7 @@ TEST_CASE("The core's end_phase reports the instructions and cycles of its own p
     for (std::size_t i = 0; i < count; ++i) {
       auto instr = champsim::test::instruction_with_ip(0x1000 + 4 * next_id);
       instr.instr_id = next_id++;
-      uut.IFETCH_BUFFER.push_back(instr);
+      uut.modify_ifetch_buffer([&](auto& buf) { buf.push_back(instr); });
     }
     long long cycles = 0;
     while (uut.num_retired < target && cycles < 1000) {
