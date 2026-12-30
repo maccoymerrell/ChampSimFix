@@ -88,9 +88,6 @@ void O3_CPU::end_phase(champsim::stat_report& out)
   sim_stats.end_instrs = num_retired;
   sim_stats.end_cycles = current_time.time_since_epoch() / clock_period;
 
-  finish_phase_instr = num_retired;
-  finish_phase_time = current_time;
-
   format_stats(sim_stats, out);
 }
 
@@ -300,8 +297,7 @@ long O3_CPU::promote_to_decode()
     return x.ready_time = time + (warmup ? champsim::chrono::clock::duration{} : lat);
   };
   // to DIB_HIT_BUFFER
-  auto mark_for_dib = [time = current_time, lat = DIB_HIT_LATENCY, warmup = is_warmup()](auto& x) {
-    (void)warmup;
+  auto mark_for_dib = [time = current_time, lat = DIB_HIT_LATENCY](auto& x) {
     return x.ready_time = time + lat;
   };
 

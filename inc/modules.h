@@ -1267,9 +1267,9 @@ struct btb : public module_base<btb, core_module> {
  * Interface for listener modules.
  *
  * A listener observes named hooks (see hook.h): it attaches callbacks in its constructor and holds
- * the returned subscriptions, so it stops being called when it goes away. Listeners are compiled in
- * rather than chosen at configuration time -- what being a module buys them is construction with
- * parameters, so a study's knobs live in the configuration instead of in a recompile.
+ * the returned subscriptions, so it stops being called when it goes away. Being a module buys a
+ * listener declaration in the configuration and construction with parameters, so a study's
+ * instrumentation and its knobs live in the configuration instead of in a recompile.
  *
  * A listener that wants phase edges or wants to publish its own per-phase statistics may inherit
  * champsim::module_lifecycle as well; it is then a phase participant and must be governed like one.

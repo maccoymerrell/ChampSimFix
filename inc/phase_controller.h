@@ -33,8 +33,8 @@ namespace champsim::modules
  *
  * A controller governs a set of module_lifecycle-havers (the modules whose stats reset on phase edges),
  * given at construction as config @-references (or all of them when unspecified). Distinct
- * controllers must govern disjoint sets so no module hears conflicting phase edges. begin_phase()
- * steps to the next phase and advance() drives the current one; the orchestrator only ticks the
+ * controllers must govern disjoint sets so no module hears conflicting phase edges. advance()
+ * drives the current phase and steps to the next one; the orchestrator only ticks the
  * operables, collects stats when a phase ends, and ends the run once every controller is DONE.
  *
  * The interface owns the mechanics an implementation shouldn't re-derive: broadcasting a phase edge
@@ -61,7 +61,7 @@ struct phase_controller : public module_base<phase_controller, environment_modul
   // calls advance(), and collects a phase's stats between its COMPLETE and the next advance().
   virtual status advance(long progress) = 0;
 
-  // The current phase; its name/roi drive the orchestrator's stat collection.
+  // The current phase. Only valid once advance() has been called.
   virtual const champsim::phase_info& phase() const = 0;
 
   // Ids of consumers that newly completed since the last advance().

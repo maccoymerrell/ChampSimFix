@@ -83,14 +83,9 @@ struct LSQ_ENTRY : champsim::program_ordered<LSQ_ENTRY> {
 class O3_CPU : public champsim::modules::core_module
 {
 public:
-  // This core's consumer id (its "CPU number"): hardware-context identity
-  // for provenance stamping, tables, stats, and phase tracking.
-
   // cycle
   champsim::chrono::clock::time_point begin_phase_time{};
   long long begin_phase_instr = 0;
-  champsim::chrono::clock::time_point finish_phase_time{};
-  long long finish_phase_instr = 0;
 
   // instruction
   long long num_retired = 0;
