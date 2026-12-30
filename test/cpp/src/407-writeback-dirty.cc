@@ -26,7 +26,7 @@ SCENARIO("Blocks that have been written are marked dirty")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Run the uut for a few cycles

@@ -223,7 +223,7 @@ void PageTableWalker::finish_packet(const response_type& packet)
                  penalty / this->clock_period);
     }
 
-    return champsim::waitable{ppage, this->current_time + penalty + (this->warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)};
+    return champsim::waitable{ppage, this->current_time + penalty + (this->is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY)};
   };
 
   auto finish_last_step = [this](auto mshr_entry) {
@@ -235,7 +235,7 @@ void PageTableWalker::finish_packet(const response_type& packet)
                  penalty / this->clock_period);
     }
 
-    return champsim::waitable{champsim::address{ppage}, this->current_time + penalty + (this->warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY)};
+    return champsim::waitable{champsim::address{ppage}, this->current_time + penalty + (this->is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY)};
   };
 
   auto matches_addr = [block = champsim::block_number{packet.address}](auto x) {
@@ -254,9 +254,8 @@ void PageTableWalker::finish_packet(const response_type& packet)
   MSHR.erase(std::begin(MSHR), last_finished);
 }
 
-void PageTableWalker::begin_phase(bool warmup_phase)
+void PageTableWalker::begin_phase(bool /*warmup*/)
 {
-  warmup = warmup_phase;
   for (auto* ul : upper_levels) {
     channel_type::stats_type ul_new_sim_stats;
     ul->get_sim_stats() = ul_new_sim_stats;

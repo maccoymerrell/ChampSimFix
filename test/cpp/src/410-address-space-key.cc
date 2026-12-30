@@ -40,7 +40,7 @@ SCENARIO("A cache entry filled by a virtual key is only hit from its own address
     std::array<champsim::operable*, 3> elements{{&uut, &mock_ll, &mock_ul}};
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     REQUIRE(mock_ul.issue(lookup(0, virtual_key)));
@@ -105,7 +105,7 @@ SCENARIO("Outstanding misses for a virtual key merge only within one address spa
     std::array<champsim::operable*, 3> elements{{&uut, &mock_ll, &mock_ul}};
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("Two lookups of one address miss together")

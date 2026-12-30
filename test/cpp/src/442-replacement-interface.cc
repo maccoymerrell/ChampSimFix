@@ -78,7 +78,7 @@ SCENARIO("The replacement policy is triggered on a miss, not on a fill") {
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A " + std::string{str} + " is issued")
@@ -156,7 +156,7 @@ SCENARIO("The replacement policy is triggered on a hit")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     decltype(mock_ul)::request_type test;
@@ -227,7 +227,7 @@ SCENARIO("The replacement policy notes the correct eviction information")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A packet is issued")

@@ -19,7 +19,7 @@ SCENARIO("The prefetch queue size limits the number of prefetches that can be is
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     THEN("The internal prefetch queue size follows from the constructor")

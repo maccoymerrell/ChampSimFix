@@ -52,7 +52,7 @@ SCENARIO("The replacement policy can bypass") {
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A packet is issued")

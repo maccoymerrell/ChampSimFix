@@ -147,11 +147,11 @@ TEST_CASE("The core's end_phase reports the instructions and cycles of its own p
     return cycles;
   };
 
-  uut.begin_phase(true);
+  uut._begin_phase(true);
   run_instructions(5);
 
   // The measured phase: only what happens from here on is its to report
-  uut.begin_phase(false);
+  uut._begin_phase(false);
   const auto cycles = run_instructions(3);
 
   champsim::stat_report report;

@@ -101,7 +101,7 @@ public:
   long operate() final;
   long poll_cycle() final;
 
-  void begin_phase(bool warmup_phase) override;
+  void begin_phase(bool warmup) override;
   void print_deadlock() final;
 
 private:

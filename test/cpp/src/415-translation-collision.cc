@@ -27,7 +27,7 @@ SCENARIO("A cache keeps the address for packets that don't need translation")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Create a test packet

@@ -29,7 +29,7 @@ SCENARIO("The va_ampm_lite prefetcher issues prefetches when addresses stride in
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Create a test packet

@@ -67,7 +67,7 @@ SCENARIO("A cache merges two requests in the MSHR")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Run the uut for a few cycles

@@ -57,7 +57,7 @@ SCENARIO("The prefetcher interface prefers one that uses champsim::address")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A packet is issued")

@@ -381,6 +381,10 @@ Modules opt into further orchestration roles by inheriting mixins:
       virtual void begin_phase(bool warmup) {}               // start counting again
       virtual void end_phase(champsim::stat_report& out) {}  // write what this phase measured
 
+  Whatever drives the phases enters one through ``_begin_phase(warmup)``, which records the
+  flag and then runs your ``begin_phase`` hook, much as ``_operate()`` wraps ``operate()``. A
+  module reads the flag with ``is_warmup()`` and cannot set it.
+
   Write plaintext lines and JSON into the same report; whatever you write appears in that
   phase's results, keyed by your module's interface, model and name. Write nothing and your
   module simply has no statistics. ``operable`` already inherits this, so a cache or a core

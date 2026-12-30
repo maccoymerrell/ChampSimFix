@@ -43,7 +43,7 @@ struct test_fixture {
     // Initialize the prefetching and replacement
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
   }
 

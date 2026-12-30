@@ -27,7 +27,7 @@ TEMPLATE_TEST_CASE("Translation misses do not inhibit other packets from being i
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A packet is issued that will miss the translator")

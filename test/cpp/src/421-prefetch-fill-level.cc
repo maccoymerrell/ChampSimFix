@@ -22,7 +22,7 @@ SCENARIO("A prefetch fill the first level")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A prefetch is issued with 'fill_this_level == true'")
@@ -84,7 +84,7 @@ SCENARIO("A prefetch not fill the first level and fill the second level")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     WHEN("A prefetch is issued with 'fill_this_level == false'")

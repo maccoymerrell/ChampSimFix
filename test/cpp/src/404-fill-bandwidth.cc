@@ -29,7 +29,7 @@ SCENARIO("The MSHR respects the fill bandwidth")
 
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Get a list of packets
@@ -103,7 +103,7 @@ SCENARIO("Writebacks respect the fill bandwidth")
     // Initialize the prefetching and replacement
     for (auto elem : elements) {
       elem->initialize();
-      elem->begin_phase(false);
+      elem->_begin_phase(false);
     }
 
     // Get a list of packets
