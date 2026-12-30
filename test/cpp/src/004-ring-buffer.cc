@@ -396,35 +396,6 @@ SCENARIO("A moved-from ring buffer is empty")
   }
 }
 
-SCENARIO("An unbounded ring buffer grows on any push")
-{
-  GIVEN("A full unbounded ring buffer whose contents wrap")
-  {
-    champsim::ring_buffer<int> uut{2};
-    uut.set_unbounded();
-    uut.push_back(1);
-    uut.push_back(2);
-    uut.pop_front();
-    uut.push_back(3);
-    REQUIRE(uut.full());
-
-    WHEN("More elements are pushed by each kind of push")
-    {
-      uut.push_back(4);
-      int five = 5;
-      uut.push_back(five);
-      uut.emplace_back(6);
-      uut.push_back(uut.front()); // an element of the buffer itself, across a growth or not
-
-      THEN("They are appended in order")
-      {
-        std::vector<int> seen(uut.begin(), uut.end());
-        REQUIRE_THAT(seen, Catch::Matchers::Equals(std::vector<int>{2, 3, 4, 5, 6, 2}));
-      }
-    }
-  }
-}
-
 SCENARIO("Inserting at the tail of a ring buffer returns the first inserted element")
 {
   GIVEN("A ring buffer with elements")
