@@ -67,6 +67,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   std::string config_file_path;
   bool knob_cloudsuite{false};
   bool knob_dump{false};
+  bool hide_heartbeat = false;
   long long warmup_instructions = 0;
   long long simulation_instructions = std::numeric_limits<long long>::max();
   std::string json_file_name;
@@ -75,6 +76,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   app.add_option("--config", config_file_path, "Path to the JSON configuration file (use \"-\" for stdin)");
   app.add_flag("-c,--cloudsuite", knob_cloudsuite, "Read all traces using the cloudsuite format");
   app.add_flag("--dump", knob_dump, "Print each module builder's parameters as modules are constructed");
+  app.add_flag("--hide-heartbeat", hide_heartbeat, "Hide the heartbeat output");
   auto* warmup_instr_option = app.add_option("-w,--warmup-instructions", warmup_instructions, "The number of instructions in the warmup phase");
   auto* deprec_warmup_instr_option =
       app.add_option("--warmup_instructions", warmup_instructions, "[deprecated] use --warmup-instructions instead")->excludes(warmup_instr_option);
@@ -150,7 +152,6 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   }
 
   // Second CLI parse with full validation
-  bool hide_heartbeat = false;
   CLI::App app2{"A microarchitecture simulator for research and education"};
   app2.add_option("--config", config_file_path, "Path to the JSON configuration file");
   app2.add_flag("-c,--cloudsuite", knob_cloudsuite, "Read all traces using the cloudsuite format");
