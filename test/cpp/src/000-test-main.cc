@@ -9,21 +9,23 @@
 
 namespace {
 // Reset the process-wide globals builder back to its system defaults so each
-// test sees a clean baseline. Env-constructing tests (e.g. 502 with a custom
-// block_size / page_size config) write the env's values into the globals as
-// part of construction, and would otherwise leak those values into later
-// tests that build modules directly without an env (e.g. the 800-series
-// vmem tests).
+// test sees a clean baseline. Constructing an environment publishes into the
+// globals: the block/page sizes, num_consumers, num_producers,
+// num_producer_groups, the "repeat"/"cloudsuite" command-line defaults, and
+// every scalar at the configuration's root. All of that would otherwise leak
+// into later tests that build modules directly without an env (e.g. the
+// 800-series vmem tests), so the globals are emptied rather than patched key
+// by key, and only the baseline below is put back.
 void reset_globals_to_defaults()
 {
   auto& g = champsim::modules::ModuleBuilder::globals();
+  g = champsim::modules::ModuleBuilder{"<globals>", "<globals>"};
   g.add_parameter("block_size",      64u);
   g.add_parameter("page_size",       4096u);
   g.add_parameter("log2_block_size", 6u);
   g.add_parameter("log2_page_size",  12u);
-  // num_consumers is stamped into the globals during env construction and sizes per-consumer
-  // replacement state (ship/drrip). Reset it to the single-consumer default so a multi-core config's
-  // count cannot leak into a later test that builds modules without that config.
+  // num_consumers sizes per-consumer replacement state (ship/drrip) and bounds the consumers
+  // champsim::main will accept. The baseline is the single-consumer default.
   g.add_parameter("num_consumers", std::size_t{1});
   // Re-sync the cached extents used by page_number / block_offset / etc.
   champsim::refresh_address_extents();

@@ -12,9 +12,10 @@
 #include "phase_controller.h"
 #include "phase_info.h"
 
-// champsim::main drives the real phase loop *and* the per-controller stat collection. That collection
-// (collect_phase_stats, scoped to each controller's governed set) is file-local to champsim.cc, so the
-// main loop is the only way to exercise it — a phase_controller unit test cannot reach it.
+// champsim::main drives the real phase loop and hands back each completed phase's stats. A controller
+// collects them itself when it ends a phase -- from exactly the modules it governs -- and main picks
+// them up through the controller's take_phase_stats(). Running main is therefore the way to check
+// that two controllers' collections stay independent from end to end.
 namespace champsim
 {
 std::vector<phase_stats> main(modules::environment_module& env);

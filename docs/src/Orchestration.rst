@@ -197,7 +197,9 @@ Each governs a set of ``module_lifecycle`` modules, named by reference in
 policies can apply to different parts of a heterogeneous system. The governed sets must be
 disjoint and together cover every ``module_lifecycle`` module — so each module hears phase
 edges from exactly one controller and its statistics are attributed unambiguously — which
-the environment validates at startup. Each controller owns its own phase plan and drives it
+the environment validates at startup. Each set must include at least one packet consumer:
+a phase ends when its consumers have made their progress, so a controller without one is
+rejected. Each controller owns its own phase plan and drives it
 independently: the run aborts if *any* controller aborts and ends once *every* controller is
 DONE.
 

@@ -3,6 +3,19 @@
 #include "cache.h"
 #include "defaults.hpp"
 #include "mocks.hpp"
+#include "stat_report.h"
+
+namespace
+{
+// The line of an end-of-phase report that names the average miss latency, or empty if there is none.
+std::string miss_latency_line(const champsim::stat_report& report)
+{
+  for (const auto& line : report.text())
+    if (line.find("AVERAGE MISS LATENCY") != std::string::npos)
+      return line;
+  return {};
+}
+} // namespace
 
 SCENARIO("A cache returns a miss after the specified latency")
 {
@@ -30,7 +43,7 @@ SCENARIO("A cache returns a miss after the specified latency")
 
     for (auto elem : elements) {
       elem->initialize();
-      if (auto* mp = dynamic_cast<champsim::module_lifecycle*>(elem)) { mp->begin_phase(false); };
+      elem->begin_phase(false);
     }
 
     THEN("The MSHR occupancy starts at zero")
@@ -85,9 +98,20 @@ SCENARIO("A cache returns a miss after the specified latency")
         REQUIRE(uut.sim_stats.total_miss_latency_cycles == (type != access_type::PREFETCH ? miss_latency + fill_latency : 0));
       }
 
-      THEN("The end-of-phase average miss latency increases only on demand fetches")
+      THEN("The end-of-phase report carries the average miss latency, counted only on demand fetches")
       {
-        REQUIRE(uut.sim_stats.total_miss_latency_cycles == (type != access_type::PREFETCH ? miss_latency + fill_latency : 0));
+        champsim::stat_report report;
+        uut.end_phase(report);
+
+        if (type != access_type::PREFETCH) {
+          // One demand fill that waited miss_latency + fill_latency cycles
+          REQUIRE(miss_latency_line(report) == "cpu0->t402_cache_0 AVERAGE MISS LATENCY: 5 cycles");
+          REQUIRE(report.json_object().at("miss latency") == miss_latency + fill_latency);
+        } else {
+          // A prefetch fill is not a demand: there is no latency to average
+          REQUIRE(miss_latency_line(report) == "cpu0->t402_cache_0 AVERAGE MISS LATENCY: - cycles");
+          REQUIRE(std::isnan(report.json_object().at("miss latency").get<double>()));
+        }
       }
     }
   }
@@ -125,7 +149,7 @@ SCENARIO("A cache completes a fill after the specified latency")
 
     for (auto elem : elements) {
       elem->initialize();
-      if (auto* mp = dynamic_cast<champsim::module_lifecycle*>(elem)) { mp->begin_phase(false); };
+      elem->begin_phase(false);
     }
 
     WHEN("A " + std::string{str} + " packet is issued")
@@ -168,12 +192,17 @@ SCENARIO("A cache completes a fill after the specified latency")
           REQUIRE(uut.sim_stats.total_miss_latency_cycles == fill_latency - 1); // -1 due to ordering of elements
       }
 
-      THEN("The end-of-phase average miss latency increases")
+      THEN("The end-of-phase report carries the average miss latency")
       {
+        champsim::stat_report report;
+        uut.end_phase(report);
+
         if (match_offset) {
-          REQUIRE(uut.sim_stats.total_miss_latency_cycles == (miss_latency + fill_latency));
+          REQUIRE(miss_latency_line(report) == "cpu0->t402_cache_1 AVERAGE MISS LATENCY: 5 cycles");
+          REQUIRE(report.json_object().at("miss latency") == miss_latency + fill_latency);
         } else {
-          REQUIRE(uut.sim_stats.total_miss_latency_cycles == (fill_latency - 1)); // -1 due to ordering of elements
+          REQUIRE(miss_latency_line(report) == "cpu0->t402_cache_1 AVERAGE MISS LATENCY: 1 cycles"); // fill_latency - 1, due to ordering of elements
+          REQUIRE(report.json_object().at("miss latency") == fill_latency - 1);
         }
       }
     }
@@ -197,7 +226,7 @@ SCENARIO("The MSHR bandwidth limits the number of outstanding misses")
 
     for (auto elem : elements) {
       elem->initialize();
-      if (auto* mp = dynamic_cast<champsim::module_lifecycle*>(elem)) { mp->begin_phase(false); };
+      elem->begin_phase(false);
     }
 
     uint64_t id = 1;
@@ -257,7 +286,7 @@ SCENARIO("A lower-level queue refusal limits the number of outstanding misses")
 
     for (auto elem : elements) {
       elem->initialize();
-      if (auto* mp = dynamic_cast<champsim::module_lifecycle*>(elem)) { mp->begin_phase(false); };
+      elem->begin_phase(false);
     }
 
     WHEN("A packet is sent")

@@ -1,7 +1,14 @@
 #include <catch.hpp>
 
+#include <array>
+
+#include "bandwidth.h"
 #include "core_stats.h"
+#include "defaults.hpp"
+#include "instr.h"
+#include "mocks.hpp"
 #include "modules.h"
+#include "ooo_cpu.h"
 #include "stat_report.h"
 
 namespace
@@ -112,4 +119,58 @@ TEST_CASE("The ROB occupancy modifies the flush penalty")
                                     "BRANCH_RETURN: 0"};
 
   REQUIRE_THAT(plaintext(given), Catch::Matchers::RangeEquals(expected));
+}
+
+TEST_CASE("The core's end_phase reports the instructions and cycles of its own phase")
+{
+  do_nothing_MRC mock_L1I, mock_L1D;
+  O3_CPU uut{champsim::modules::ModuleBuilder{"t198_core", "DEFAULT_CORE", test_core_defaults("t198_core_producer")}
+                 .add_parameter("fetch_queues", static_cast<champsim::modules::channel_module*>(&mock_L1I.queues))
+                 .add_parameter("data_queues", static_cast<champsim::modules::channel_module*>(&mock_L1D.queues))};
+
+  // Feed the core some instructions and run it until they have all retired; returns the cycles taken.
+  uint64_t next_id = 1;
+  auto run_instructions = [&](std::size_t count) {
+    const auto target = uut.num_retired + static_cast<long long>(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      auto instr = champsim::test::instruction_with_ip(0x1000 + 4 * next_id);
+      instr.instr_id = next_id++;
+      uut.IFETCH_BUFFER.push_back(instr);
+    }
+    long long cycles = 0;
+    while (uut.num_retired < target && cycles < 1000) {
+      for (auto* op : std::array<champsim::operable*, 3>{{&uut, &mock_L1I, &mock_L1D}})
+        op->_operate();
+      ++cycles;
+    }
+    REQUIRE(uut.num_retired == target);
+    return cycles;
+  };
+
+  uut.begin_phase(true);
+  run_instructions(5);
+
+  // The measured phase: only what happens from here on is its to report
+  uut.begin_phase(false);
+  const auto cycles = run_instructions(3);
+
+  champsim::stat_report report;
+  uut.end_phase(report);
+
+  std::vector<std::string> expected{fmt::format("CPU 0 cumulative IPC: {:.4g} instructions: 3 cycles: {}", 3.0 / static_cast<double>(cycles), cycles),
+                                    "CPU 0 Branch Prediction Accuracy: -% MPKI: 0 Average ROB Occupancy at Mispredict: -",
+                                    "Branch type MPKI",
+                                    "BRANCH_DIRECT_JUMP: 0",
+                                    "BRANCH_INDIRECT: 0",
+                                    "BRANCH_CONDITIONAL: 0",
+                                    "BRANCH_DIRECT_CALL: 0",
+                                    "BRANCH_INDIRECT_CALL: 0",
+                                    "BRANCH_RETURN: 0"};
+  REQUIRE_THAT(report.text(), Catch::Matchers::RangeEquals(expected));
+
+  const auto& json = report.json_object();
+  REQUIRE(json.at("instructions") == 3);
+  REQUIRE(json.at("cycles") == cycles);
+  REQUIRE(json.at("mispredict").size() == 6);
+  REQUIRE(json.at("mispredict").at("BRANCH_CONDITIONAL") == 0);
 }
