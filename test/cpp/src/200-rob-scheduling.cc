@@ -43,7 +43,7 @@ SCENARIO("The scheduler can detect RAW hazards")
       {
         REQUIRE(uut.reg_allocator.count_reg_dependencies(uut.rob().front()) == 0);
         REQUIRE(uut.rob().front().scheduled);
-        // REQUIRE(uut.rob().front().event_cycle == old_cycle + schedule_latency);
+        // REQUIRE(uut.ROB.front().event_cycle == old_cycle + schedule_latency);
       }
     }
   }
@@ -91,8 +91,8 @@ SCENARIO("The scheduler can detect RAW hazards")
         REQUIRE(uut.reg_allocator.count_reg_dependencies(uut.rob().at(1)) == 1);
         REQUIRE(uut.rob().at(0).scheduled);
         REQUIRE(uut.rob().at(1).scheduled);
-        // REQUIRE(uut.rob()[0].event_cycle == old_cycle + schedule_latency);
-        // REQUIRE(uut.rob()[1].event_cycle == old_cycle + schedule_latency);
+        // REQUIRE(uut.ROB[0].event_cycle == old_cycle + schedule_latency);
+        // REQUIRE(uut.ROB[1].event_cycle == old_cycle + schedule_latency);
       }
     }
   }
@@ -144,20 +144,20 @@ SCENARIO("The scheduler can detect RAW hazards")
         REQUIRE(uut.reg_allocator.count_reg_dependencies(uut.rob()[2]) >= 1);
         REQUIRE(uut.reg_allocator.count_reg_dependencies(uut.rob()[3]) >= 1);
         REQUIRE(uut.reg_allocator.count_reg_dependencies(uut.rob()[4]) >= 0);
-        // REQUIRE(std::all_of(std::next(std::begin(uut.rob())), std::next(std::begin(uut.rob()), schedule_width), [](ooo_model_instr x){ return x.num_reg_dependent
-        // >= 1; })); REQUIRE(uut.rob().back().num_reg_dependent == 0);
+        // REQUIRE(std::all_of(std::next(std::begin(uut.ROB)), std::next(std::begin(uut.ROB), schedule_width), [](ooo_model_instr x){ return x.num_reg_dependent
+        // >= 1; })); REQUIRE(uut.ROB.back().num_reg_dependent == 0);
 
         REQUIRE(uut.rob().at(0).scheduled);
         REQUIRE(uut.rob().at(1).scheduled);
         REQUIRE(uut.rob().at(2).scheduled);
         REQUIRE(uut.rob().at(3).scheduled);
         REQUIRE_FALSE(uut.rob().at(4).scheduled);
-        // REQUIRE(std::all_of(std::next(std::begin(uut.rob())), std::next(std::begin(uut.rob()), schedule_width), [](ooo_model_instr x){ return x.scheduled; }));
-        // REQUIRE_FALSE(uut.rob().back().scheduled);
+        // REQUIRE(std::all_of(std::next(std::begin(uut.ROB)), std::next(std::begin(uut.ROB), schedule_width), [](ooo_model_instr x){ return x.scheduled; }));
+        // REQUIRE_FALSE(uut.ROB.back().scheduled);
 
-        // REQUIRE(uut.rob()[0].event_cycle == old_cycle + schedule_latency);
-        // REQUIRE(std::all_of(std::next(std::begin(uut.rob())), std::next(std::begin(uut.rob()), schedule_width), [old_cycle](ooo_model_instr x){ return
-        // x.event_cycle == old_cycle + schedule_latency; })); REQUIRE(uut.rob().back().event_cycle == old_cycle);
+        // REQUIRE(uut.ROB[0].event_cycle == old_cycle + schedule_latency);
+        // REQUIRE(std::all_of(std::next(std::begin(uut.ROB)), std::next(std::begin(uut.ROB), schedule_width), [old_cycle](ooo_model_instr x){ return
+        // x.event_cycle == old_cycle + schedule_latency; })); REQUIRE(uut.ROB.back().event_cycle == old_cycle);
       }
     }
   }

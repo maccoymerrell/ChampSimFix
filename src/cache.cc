@@ -347,8 +347,8 @@ bool CACHE::handle_miss(tag_lookup_type& handle_pkt)
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
-    const bool send_to_rq = (prefetch_as_load || handle_pkt.type != access_type::PREFETCH);
     auto fwd_pkt = forward_packet(handle_pkt);
+    const bool send_to_rq = (prefetch_as_load || handle_pkt.type != access_type::PREFETCH);
     bool success = send_to_rq ? lower_level->add_rq(fwd_pkt) : lower_level->add_pq(fwd_pkt);
 
     if (!success) {
@@ -512,8 +512,8 @@ long CACHE::operate()
   // all are idle this is a few O(1) has_pending() checks. Byte-identical: an
   // empty queue admits nothing and consumes no bandwidth.
   // Boundary between entries parked before this cycle and those admitted below.
-  // develop issues this cycle's fresh admissions before older retries, so match
-  // that order when the translation RQ is bandwidth-limited.
+  // This cycle's fresh admissions are issued before older retries, which
+  // matters when the translation RQ is bandwidth-limited.
   const auto pre_admit_untranslated = std::size(translation_stash);
   if (std::any_of(std::begin(upper_levels), std::end(upper_levels), [](auto* ul) { return ul->has_pending(); })) {
     const champsim::bandwidth::maximum_type per_upper_bandwidth =
@@ -571,8 +571,9 @@ long CACHE::operate()
   impl_prefetcher_cycle_operate();
 
   if constexpr (champsim::debug_print) {
-    fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} stash remaining: {} channel consumed: {} pq consumed {} unused consume bw {}\n", NAME,
-               __func__, current_time.time_since_epoch() / clock_period, tag_check_bw.amount_consumed(), std::size(inflight_tag_check),
+    fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} stash remaining: {} channel consumed: {} pq consumed {} unused consume "
+               "bw {}\n",
+               NAME, __func__, current_time.time_since_epoch() / clock_period, tag_check_bw.amount_consumed(), std::size(inflight_tag_check),
                std::size(translation_stash), channels_bandwidth_consumed, pq_bandwidth_consumed, initiate_tag_bw.amount_remaining());
   }
 

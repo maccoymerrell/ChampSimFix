@@ -26,6 +26,7 @@ SCENARIO("A late-added instruction does not miss the IFB")
       for (auto& instr : buf) {
         instr.ready_time = champsim::chrono::clock::time_point{};
         instr.dib_checked = true;
+        // instr.dib_checked = COMPLETED;
       }
     });
 

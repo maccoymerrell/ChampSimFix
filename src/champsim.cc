@@ -44,7 +44,7 @@ static bool less_by_time(const champsim::operable& lhs, const champsim::operable
   return lhs.current_time < rhs.current_time || (lhs.current_time == rhs.current_time && lhs.sort_order < rhs.sort_order);
 }
 
-// Operate operables in current_time order. Must match modularize's std::sort for byte-identity:
+// Operate operables in current_time order, in the order std::sort gives a fresh copy of the declared list:
 // N<=16 stable insertion sort (ties by sort_order), N>16 unstable introsort on a copy.
 long do_cycle(std::vector<std::reference_wrapper<champsim::operable>>& operables, champsim::chrono::clock& global_clock)
 {
