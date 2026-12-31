@@ -16,5 +16,15 @@
 
 #include "chrono.h"
 
+#include <cstdlib>
+#include <fmt/core.h>
+
 auto champsim::chrono::clock::now() const noexcept -> time_point { return m_now; }
-void champsim::chrono::clock::tick(duration amount) { m_now += amount; }
+void champsim::chrono::clock::tick(duration amount)
+{
+  if (amount > time_point::max() - m_now) {
+    fmt::print("ERROR: the simulation passed {} simulated seconds, the most its clock can count\n", seconds{time_point::max().time_since_epoch()}.to<double>());
+    std::exit(-1);
+  }
+  m_now += amount;
+}

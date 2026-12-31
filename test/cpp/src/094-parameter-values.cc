@@ -142,7 +142,7 @@ TEST_CASE("A typed time is read into picoseconds from any unit")
   {
     CHECK_THROWS_WITH(converted_094({{"time", "-1n"}}), ContainsSubstring("negative"));
     CHECK_THROWS_WITH(converted_094({{"time", "1e30s"}}), ContainsSubstring("seconds and above"));
-    CHECK_THROWS_WITH(converted_094({{"time", "500s"}}), ContainsSubstring("seconds and above"));
+    CHECK_THROWS_WITH(converted_094({{"time", "5000s"}}), ContainsSubstring("seconds and above"));
     CHECK_THROWS_WITH(converted_094({{"time", "5x"}}), ContainsSubstring("unknown suffix 'x'"));
     CHECK_THROWS_WITH(converted_094({{"time", "soon"}}), ContainsSubstring("does not start with a number"));
     CHECK_THROWS_WITH(converted_094({{"time", "nan"}}), ContainsSubstring("not a finite number"));
@@ -158,7 +158,7 @@ TEST_CASE("A typed frequency is read as its period")
   CHECK(picoseconds_094({{"frequency", "1600M"}}) == 625);
   CHECK(picoseconds_094({{"frequency", "1K"}}) == 1'000'000'000);
   CHECK(picoseconds_094({{"frequency", "1T"}}) == 1);
-  CHECK(typed_094<champsim::chrono::picoseconds>({{"frequency", "3G"}}).to<double>() == 333.3333);
+  CHECK(typed_094<champsim::chrono::picoseconds>({{"frequency", "3G"}}).to<double>() == 333.333);
   CHECK(picoseconds_094({{"frequency", 1}}) == 1'000'000'000'000);
 
   CHECK_THROWS_WITH(converted_094({{"frequency", "0"}}), ContainsSubstring("must be positive"));

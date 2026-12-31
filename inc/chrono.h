@@ -28,8 +28,8 @@ namespace champsim
 {
 namespace chrono
 {
-// The unit every time is counted in: 1e-16 s, of which a signed 64-bit count spans about 922 simulated seconds.
-using base_unit = std::ratio<1, 10'000'000'000'000'000>;
+// The unit every time is counted in: a femtosecond, of which a signed 64-bit count spans about 2.6 simulated hours.
+using base_unit = std::femto;
 
 /**
  * A length of simulated time, held as an exact count of ``base_unit``.
