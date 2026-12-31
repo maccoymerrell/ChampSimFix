@@ -34,7 +34,7 @@ namespace
 {
 
 // Helper: convert frequency in MHz to clock period in picoseconds
-int64_t freq_to_period(double freq_mhz) { return static_cast<int64_t>(1000000.0 / freq_mhz); }
+double freq_to_period(double freq_mhz) { return 1000000.0 / freq_mhz; }
 
 // Helper: parse a size value that may be an integer or a string with suffix (e.g. "2MB", "4kB", "64B")
 int64_t parse_size_value(const json& val)
