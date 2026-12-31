@@ -15,6 +15,8 @@
  */
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -181,7 +183,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     if (builtin_cli_vars.count(vn))
       continue;
     // $traceN vars are handled via the positional traces argument
-    if (vn.size() > 5 && vn.substr(0, 5) == "trace" && std::all_of(vn.begin() + 5, vn.end(), ::isdigit))
+    if (vn.size() > 5 && vn.substr(0, 5) == "trace" && std::all_of(vn.begin() + 5, vn.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
       continue;
     dynamic_cli_vars[vn] = "";
   }
@@ -265,10 +267,14 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     if (dynamic_cli_options.at(vn)->count() == 0) {
       continue;
     }
+    // A numeral with a leading zero ("007") is a label, and stays text.
+    const auto first_digit = val.find_first_not_of("+-");
+    const bool leading_zero = first_digit != std::string::npos && first_digit + 1 < val.size() && val[first_digit] == '0'
+                              && std::isdigit(static_cast<unsigned char>(val[first_digit + 1])) != 0;
     std::size_t parsed = 0;
     try {
       auto as_integer = std::stoll(val, &parsed);
-      if (parsed == val.size()) {
+      if (parsed == val.size() && !leading_zero) {
         cli_args[vn] = as_integer;
         continue;
       }
@@ -276,7 +282,8 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     }
     try {
       auto as_real = std::stod(val, &parsed);
-      if (parsed == val.size()) {
+      // "inf" and "nan" read as numbers, but are not ones a parameter can take.
+      if (parsed == val.size() && !leading_zero && std::isfinite(as_real)) {
         cli_args[vn] = as_real;
         continue;
       }

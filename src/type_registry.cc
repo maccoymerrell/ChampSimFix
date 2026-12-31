@@ -127,17 +127,6 @@ const bool reg_duration_conversions =
     register_duration_conversions<champsim::chrono::picoseconds, champsim::chrono::nanoseconds, champsim::chrono::microseconds, champsim::chrono::milliseconds,
                                   champsim::chrono::seconds>();
 
-// A whole number can be read as a string, so a label (a producer group, say) may be a number.
-const bool reg_string_from_integer = [] {
-  champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(std::string)}].push_back([](const std::any& stored) -> std::any {
-    long long number{};
-    if (stored.type() == typeid(bool) || stored.type() == typeid(float) || stored.type() == typeid(double) || !champsim::numeric_any_cast(stored, number))
-      return {};
-    return std::to_string(number);
-  });
-  return true;
-}();
-
 // "bytes": "2Mi"  →  champsim::data::bytes (always stored as bytes base unit)
 std::any parse_bytes(const json& val)
 {

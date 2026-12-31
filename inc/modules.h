@@ -78,6 +78,16 @@ struct environment_module;
 struct ModuleBuilder {
 public:
   /**
+   * A parameter value that a configuration gave through a $-variable: the value, and the text it
+   * was given as. Such a value has no type of its own until a module reads it, so ``--label 7``
+   * can reach a module that reads a string as well as one that reads a number.
+   */
+  struct variable_value {
+    std::any value;
+    std::string text;
+  };
+
+  /**
    * One level of lexical scope: a frozen map of named values visible to a
    * module and everything constructed beneath it in the config tree.
    * Shared, immutable frames make builder copies cheap and lifetime-safe.
@@ -288,7 +298,14 @@ private:
   template <typename T>
   lookup_result<T> lookup_parameter(const std::string& name) const
   {
-    auto try_cast = [&](const std::any& a) -> std::optional<T> {
+    auto try_cast = [&](const std::any& stored) -> std::optional<T> {
+      // A value given through a $-variable reads as its text where the module reads a string.
+      const auto* variable = std::any_cast<variable_value>(&stored);
+      if constexpr (std::is_same_v<T, std::string>) {
+        if (variable != nullptr)
+          return variable->text;
+      }
+      const std::any& a = (variable != nullptr) ? variable->value : stored;
       try {
         return std::optional<T>{std::any_cast<T>(a)};
       } catch (const std::bad_any_cast&) {
