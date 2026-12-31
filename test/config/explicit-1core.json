@@ -58,7 +58,7 @@
       "clock_period": {"time": "250p"}, "num_sets": 16, "num_ways": 4, "pq_size": 0,
       "mshr_size": 8, "hit_latency": 1, "fill_latency": 1,
       "offset_bits": {"bits": "12"}, "max_tag_bandwidth": {"bandwidth": 2}, "max_fill_bandwidth": {"bandwidth": 2},
-      "prefetch_as_load": false, "match_offset_bits": false, "virtual_prefetch": false,
+      "prefetch_as_load": false, "match_offset_bits": true, "virtual_prefetch": false,
       "pref_activate_mask": {"access_types": ["LOAD", "PREFETCH"]},
       "upper_levels": ["@ch_l1d_dtlb"], "lower_level": "@ch_dtlb_stlb", "lower_translate": {"null": "channel"},
       "children": [
@@ -71,7 +71,7 @@
       "clock_period": {"time": "250p"}, "num_sets": 16, "num_ways": 4, "pq_size": 0,
       "mshr_size": 8, "hit_latency": 1, "fill_latency": 1,
       "offset_bits": {"bits": "12"}, "max_tag_bandwidth": {"bandwidth": 2}, "max_fill_bandwidth": {"bandwidth": 2},
-      "prefetch_as_load": false, "match_offset_bits": false, "virtual_prefetch": true,
+      "prefetch_as_load": false, "match_offset_bits": true, "virtual_prefetch": true,
       "pref_activate_mask": {"access_types": ["LOAD", "PREFETCH"]},
       "upper_levels": ["@ch_l1i_itlb"], "lower_level": "@ch_itlb_stlb", "lower_translate": {"null": "channel"},
       "children": [

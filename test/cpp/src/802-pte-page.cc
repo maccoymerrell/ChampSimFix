@@ -21,10 +21,11 @@ SCENARIO("The virtual memory issues references to blocks within a page if they a
 
     champsim::data::bytes dist{1};
     for (std::size_t i = 0; i < level; ++i)
-      dist *= pte_page_size.count();
+      dist *= pte_page_size.to<long long>();
     std::vector<champsim::page_number> req_pages{};
     req_pages.push_back(champsim::page_number{0xcccc000000000});
-    for (auto i = pte_page_size; i < champsim::data::bytes{PAGE_SIZE}; i += pte_page_size)
+    const auto page_size = champsim::modules::ModuleBuilder::globals().get_parameter<unsigned>("page_size");
+    for (auto i = pte_page_size; i < champsim::data::bytes{page_size}; i += pte_page_size)
       req_pages.push_back(req_pages.back() + dist);
 
     WHEN("A full set of requests for PTE entries at level " + std::to_string(level) + " are called for")
@@ -41,7 +42,10 @@ SCENARIO("The virtual memory issues references to blocks within a page if they a
         REQUIRE_THAT(pages, champsim::test::StrideMatcher<champsim::page_number>{0});
       }
 
-      THEN("The entries are spaced by pte_page_size") { REQUIRE_THAT(given_pages, champsim::test::StrideMatcher<champsim::address>{pte_page_size.count()}); }
+      THEN("The entries are spaced by pte_page_size")
+      {
+        REQUIRE_THAT(given_pages, champsim::test::StrideMatcher<champsim::address>{pte_page_size.to<long long>()});
+      }
     }
   }
 }

@@ -6,7 +6,7 @@
 
 auto champsim::lowest_address_for_size(champsim::data::bytes sz) -> champsim::address
 {
-  return champsim::address{static_cast<champsim::address::underlying_type>(sz.count())};
+  return champsim::address{sz.to<champsim::address::underlying_type>()};
 }
 
 auto champsim::lowest_address_for_width(champsim::data::bits width) -> champsim::address

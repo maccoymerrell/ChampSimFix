@@ -95,6 +95,9 @@ public:
 
   void begin_phase() final;
   void print_deadlock() final;
+
+private:
+  unsigned log2_page_size_ = 12;
 };
 
 #endif

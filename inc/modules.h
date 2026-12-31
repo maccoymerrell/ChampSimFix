@@ -24,7 +24,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <typeindex>
 #include <vector>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -67,9 +69,36 @@ struct environment_module;
  * - Query the module's name and model via get_name() and get_model().
  */
 struct ModuleBuilder {
+public:
+  /**
+   * A parameter value that a configuration gave through a $-variable: the value, and the text it
+   * was given as. Such a value has no type of its own until a module reads it, so ``--label 7``
+   * can reach a module that reads a string as well as one that reads a number.
+   */
+  struct variable_value {
+    std::any value;
+    std::string text;
+  };
+
+  /**
+   * One level of lexical scope: a frozen map of named values visible to a
+   * module and everything constructed beneath it in the config tree.
+   * Shared, immutable frames make builder copies cheap and lifetime-safe.
+   */
+  using scope_frame_type = std::shared_ptr<const std::map<std::string, std::any>>;
+
 private:
   std::map<std::string, std::any> parameters;
+  std::set<std::string> configured_null_; // parameters a configuration gave as an explicit null connection
+  // Enclosing lexical scopes, innermost first. Parameter lookup resolves
+  // local parameters, then these frames in order, then the process-wide
+  // globals() (the outermost scope).
+  std::vector<scope_frame_type> scope_frames_;
   std::map<std::string, std::vector<ModuleBuilder>> submodules_; // keyed by interface type
+  // The interfaces whose submodules have been asked for, shared by every copy of this builder so the
+  // environment that wrote the builder can see what the module built from a copy consumed. A builder
+  // has one from the moment it is given a submodule.
+  std::shared_ptr<std::set<std::string>> requested_submodules_;
   std::string module_name = "";
   std::string model = "";
   std::any parent = nullptr;
@@ -142,13 +171,37 @@ public:
         return fmt::format("  [{}] {} = {} ({})\n", mod, name, val, tag);
       } catch (...) {
       }
-    } else if constexpr (std::is_pointer_v<T>) {
+    } else if constexpr (std::is_pointer_v<T> && fmt::is_formattable<std::vector<value_type>>::value) {
       try {
-        return fmt::format("  [{}] {} = {} ({})\n", mod, name, std::vector<T>{val}, tag);
+        return fmt::format("  [{}] {} = {} ({})\n", mod, name, std::vector<value_type>{val}, tag);
       } catch (...) {
       }
     }
     return fmt::format("  [{}] {} = <unprintable> ({})\n", mod, name, tag);
+  }
+
+  /**
+   * Process-wide fall-through builder. Any ``get_parameter`` call that
+   * misses the local builder consults this one before failing/returning
+   * the default. Use it for system-wide settings (block_size, page_size,
+   * etc.) that every module should be able to read without
+   * requiring the environment to inject them everywhere.
+   */
+  static ModuleBuilder& globals()
+  {
+    static ModuleBuilder g{"<globals>", "<globals>"};
+    return g;
+  }
+
+  /**
+   * Conversions get_parameter may apply when a stored value is not of the requested type, keyed by
+   * the requested type. A converter returns an empty any for a value it does not handle.
+   */
+  using any_converter = std::function<std::any(const std::any&)>;
+  static std::map<std::type_index, std::vector<any_converter>>& any_converters()
+  {
+    static std::map<std::type_index, std::vector<any_converter>> converters;
+    return converters;
   }
 
   /**
@@ -168,43 +221,102 @@ public:
   template <typename T>
   T get_parameter(std::string name, bool optional = false, T default_value = T{}) const
   {
-    if (auto it = parameters.find(name); it != parameters.end()) {
-      try {
-        auto val = std::any_cast<T>(it->second);
-        if (is_dump_enabled()) {
-          auto line = dump_line(module_name, name, val, "set");
-          dump_log_ += line;
-          fmt::print("{}", line);
-        }
-        return val;
-      } catch (const std::bad_any_cast&) {
-        // For arithmetic types, try converting from whatever numeric type was stored
-        T result{};
-        if (champsim::numeric_any_cast(it->second, result)) {
-          if (is_dump_enabled()) {
-            auto line = dump_line(module_name, name, result, "set");
-            dump_log_ += line;
-            fmt::print("{}", line);
-          }
-          return result;
-        }
-        fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct?\n", module_name, name);
-        exit(-1);
+    // Globals lookups (either direct or via fall-through) are completely
+    // suppressed in dump output to avoid per-module spam of system params.
+    const bool suppress_dump = (this == &globals());
+    auto found = lookup_parameter<T>(name);
+    if (found.value.has_value()) {
+      if (is_dump_enabled() && !suppress_dump && !found.from_globals) {
+        auto line = dump_line(module_name, name, *found.value, "set");
+        dump_log_ += line;
+        fmt::print("{}", line);
       }
-    } else {
-      if (optional) {
-        if (is_dump_enabled()) {
-          auto line = dump_line(module_name, name, default_value, "default");
-          dump_log_ += line;
-          fmt::print("{}", line);
-        }
-        return default_value;
+      // A module that can do without a connection reads it as optional.
+      if (!optional && configured_null_.count(name) != 0) {
+        bad_parameter(name, "is a connection this module requires; it cannot be null");
       }
-      fmt::print("[MODULE] [{}] ERROR: parameter {} not found\n", module_name, name);
-      exit(-1);
+      return *found.value;
     }
+    if (optional) {
+      if (is_dump_enabled() && !suppress_dump) {
+        auto line = dump_line(module_name, name, default_value, "default");
+        dump_log_ += line;
+        fmt::print("{}", line);
+      }
+      return default_value;
+    }
+    fmt::print("[MODULE] [{}] ERROR: parameter {} not found\n", module_name, name);
+    exit(-1);
   }
 
+  /**
+   * Stop the simulator because this module cannot use the value given for a parameter.
+   * The message names the module and the parameter; ``requirement`` completes the
+   * sentence "parameter <name> ...", e.g. ``"must be a power of two"``.
+   */
+  [[noreturn]] void bad_parameter(const std::string& name, const std::string& requirement) const
+  {
+    fmt::print("[MODULE] [{}] ERROR: parameter {} {}\n", module_name, name, requirement);
+    exit(-1);
+  }
+
+private:
+  template <typename T>
+  struct lookup_result {
+    std::optional<T> value;
+    bool from_globals = false;
+  };
+
+  // Find a parameter by name on this builder, with fall-through to globals().
+  template <typename T>
+  lookup_result<T> lookup_parameter(const std::string& name) const
+  {
+    auto try_cast = [&](const std::any& stored) -> std::optional<T> {
+      // A value given through a $-variable reads as its text where the module reads a string.
+      const auto* variable = std::any_cast<variable_value>(&stored);
+      if constexpr (std::is_same_v<T, std::string>) {
+        if (variable != nullptr)
+          return variable->text;
+      }
+      const std::any& a = (variable != nullptr) ? variable->value : stored;
+      try {
+        return std::optional<T>{std::any_cast<T>(a)};
+      } catch (const std::bad_any_cast&) {
+        if (long double given{}; !champsim::numeric_any_fits<T>(a) && champsim::numeric_any_cast(a, given)) {
+          bad_parameter(name, fmt::format("is given as {}, which is negative, fractional or too large for the {} the module reads", given,
+                                          champsim::readable_type_name(typeid(T))));
+        }
+        T result{};
+        if (champsim::numeric_any_cast(a, result))
+          return std::optional<T>{std::move(result)};
+        if (auto converters = any_converters().find(std::type_index{typeid(T)}); converters != any_converters().end()) {
+          for (const auto& convert : converters->second) {
+            if (auto converted = convert(a); converted.has_value())
+              return std::optional<T>{std::any_cast<T>(std::move(converted))};
+          }
+        }
+        fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct? (the module reads {}; the value given is {})\n",
+                   module_name, name, champsim::readable_type_name(typeid(T)), champsim::readable_type_name(a.type()));
+        exit(-1);
+      }
+    };
+    if (auto it = parameters.find(name); it != parameters.end())
+      return {try_cast(it->second), false};
+    // Enclosing scopes, innermost first (treated like globals for dump
+    // suppression: scope hits are ambient values, not per-module settings)
+    for (const auto& frame : scope_frames_) {
+      if (auto it = frame->find(name); it != frame->end())
+        return {try_cast(it->second), true};
+    }
+    if (this != &globals()) {
+      const auto& g = globals().parameters;
+      if (auto it = g.find(name); it != g.end())
+        return {try_cast(it->second), true};
+    }
+    return {std::nullopt, false};
+  }
+
+public:
   template <typename T>
   ModuleBuilder& add_parameter(std::string name, T value)
   {
@@ -246,6 +358,9 @@ public:
   // Internal check: parent has been set to a typed pointer (not the default std::nullptr_t)
   bool has_parent() const { return parent.has_value() && parent.type() != typeid(std::nullptr_t); }
 
+  // Note that a configuration wrote this parameter as a null connection ({"null": ...}).
+  void mark_configured_null(const std::string& name) { configured_null_.insert(name); }
+
   // Store a pre-built std::any directly (avoids double-wrapping when passing resolved references)
   ModuleBuilder& add_raw_parameter(std::string name, std::any value)
   {
@@ -253,11 +368,27 @@ public:
     return *this;
   }
 
+  /** Prepend an innermost enclosing scope frame. */
+  ModuleBuilder& push_scope_frame(scope_frame_type frame)
+  {
+    scope_frames_.insert(std::begin(scope_frames_), std::move(frame));
+    return *this;
+  }
+  /** Replace the enclosing-scope chain (used when deriving child builders). */
+  ModuleBuilder& inherit_scope(std::vector<scope_frame_type> frames)
+  {
+    scope_frames_ = std::move(frames);
+    return *this;
+  }
+  const std::vector<scope_frame_type>& scope_frames() const { return scope_frames_; }
+
   // ---- Submodule management (keyed by interface type) ----
 
   // Add a submodule builder under the given interface type.
   ModuleBuilder& add_submodule(const std::string& interface_type, ModuleBuilder sub_builder)
   {
+    if (requested_submodules_ == nullptr)
+      requested_submodules_ = std::make_shared<std::set<std::string>>();
     submodules_[interface_type].push_back(std::move(sub_builder));
     return *this;
   }
@@ -279,6 +410,8 @@ public:
   const std::vector<ModuleBuilder>& get_submodules(const std::string& interface_type, bool optional = false) const
   {
     static const std::vector<ModuleBuilder> empty;
+    if (requested_submodules_ != nullptr)
+      requested_submodules_->insert(interface_type);
     auto it = submodules_.find(interface_type);
     if (it != submodules_.end() && !it->second.empty())
       return it->second;
@@ -295,8 +428,30 @@ public:
     return it != submodules_.end() && !it->second.empty();
   }
 
-  // Get the full submodule map (read-only).
-  const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const { return submodules_; }
+  // The interfaces of declared submodules that nothing asked for through get_submodules(), on this
+  // builder or any builder beneath it, each as "<owner name>: <interface>". A module only builds the
+  // submodules it asks for, so these were declared and then silently not built.
+  std::vector<std::string> unrequested_submodules() const
+  {
+    std::vector<std::string> result;
+    for (const auto& [iface, subs] : submodules_) {
+      if (requested_submodules_->count(iface) == 0)
+        result.push_back(module_name + ": " + iface);
+      for (const auto& sub : subs) {
+        auto nested = sub.unrequested_submodules();
+        result.insert(std::end(result), std::begin(nested), std::end(nested));
+      }
+    }
+    return result;
+  }
+
+  // Get the full submodule map (read-only). This asks for the submodules of every interface.
+  const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const
+  {
+    for (const auto& [iface, subs] : submodules_)
+      requested_submodules_->insert(iface);
+    return submodules_;
+  }
 
   ModuleBuilder() {}
   ModuleBuilder(std::string name_, std::string model_, ModuleBuilder defaults = ModuleBuilder{}) : module_name(name_), model(model_)
@@ -307,6 +462,7 @@ public:
       }
     }
     if (!defaults.submodules_.empty()) {
+      requested_submodules_ = std::make_shared<std::set<std::string>>();
       for (auto& [iface, subs] : defaults.submodules_) {
         submodules_[iface] = subs;
       }
@@ -453,7 +609,7 @@ public:
         ModuleBuilder::append_dump_log(line);
         fmt::print("{}", line);
         // Print submodule info keyed by interface type
-        for (const auto& [iface, subs] : builder.get_all_submodules()) {
+        for (const auto& [iface, subs] : builder.submodules_) { // listing them for the dump is not asking for them
           std::vector<std::string> names;
           for (const auto& sub : subs) {
             names.push_back(sub.get_name());
@@ -470,8 +626,17 @@ public:
     } catch (const std::bad_any_cast& caught) {
       fmt::print("[MODULE] ERROR: Casting failed while constructing {}, are your registration and instance calls consistent?\n", builder.get_name());
       exit(-1);
+    } catch (const std::bad_alloc&) {
+      fmt::print("[MODULE] [{}] ERROR: the parameters given to the module ask for more memory than is available\n", builder.get_name());
+      exit(-1);
+    } catch (const std::exception& caught) {
+      fmt::print("[MODULE] [{}] ERROR: the module cannot be built from the parameters given to it: {}\n", builder.get_name(), caught.what());
+      exit(-1);
     }
   }
+
+  // True if a model with this name has been registered for this interface.
+  static bool has_model(const std::string& model_name) { return module_map().count(model_name) > 0; }
 
   template <typename T>
   static T* get_instance(std::string name)
@@ -519,8 +684,16 @@ public:
     register_interface(std::string interface_name)
     {
       interface_registry::interface_info info;
-      info.create = [](ModuleBuilder builder, std::any parent) -> std::any {
-        return create_instance(std::move(builder), std::any_cast<C*>(parent));
+      info.create = [interface_name](ModuleBuilder builder, std::any parent) -> std::any {
+        auto module_name = builder.get_name();
+        try {
+          return create_instance(std::move(builder), std::any_cast<C*>(parent));
+        } catch (const std::bad_any_cast&) {
+          fmt::print("[MODULE] [{}] ERROR: interface {} cannot be created here: its parent type does not match "
+                     "(submodule interfaces must be declared as children of their parent module)\n",
+                     module_name, interface_name);
+          exit(-1);
+        }
       };
       info.make_vector = [](const std::vector<std::any>& elements) -> std::any {
         std::vector<B*> vec;
@@ -1007,6 +1180,10 @@ struct environment_module : public module_base<environment_module, environment_m
 
   // New: allow snooping of ModuleBuilder parameters by module name
   virtual const ModuleBuilder get_builder_params(const std::string& module_name) const = 0;
+
+  // The deadlock threshold of a system whose fastest and slowest clocks differ by the ratio
+  // larger / smaller (of two frequencies, or of two periods): 500000 cycles for each whole multiple.
+  static int deadlock_cycles_for(int64_t larger, int64_t smaller);
 
   virtual ~environment_module() = default;
 };

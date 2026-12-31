@@ -14,169 +14,23 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include <fmt/core.h>
 #include <nlohmann/json.hpp>
 
-#include "access_type.h"
-#include "bandwidth.h"
 #include "champsim.h"
 #include "chrono.h"
+#include "type_registry.h"
 #include "util/bits.h"
-#include "util/units.h"
 
 using json = nlohmann::json;
 using namespace champsim::modules;
 
 namespace
 {
-
-// Split a string like "4G" into {4.0, "G"} or "32000" into {32000.0, ""}.
-std::pair<double, std::string> parse_number_and_suffix(const std::string& s)
-{
-  std::size_t pos = 0;
-  double value = std::stod(s, &pos);
-  return {value, s.substr(pos)};
-}
-
-// Parse a frequency string with SI suffix → picoseconds period.
-// Formula: ps = round(1e12 / (value * multiplier))
-champsim::chrono::picoseconds parse_frequency_string(const std::string& s)
-{
-  auto [value, suffix] = parse_number_and_suffix(s);
-  double multiplier = 1.0;
-  if (suffix.empty())
-    multiplier = 1.0;
-  else if (suffix == "K")
-    multiplier = 1e3;
-  else if (suffix == "M")
-    multiplier = 1e6;
-  else if (suffix == "G")
-    multiplier = 1e9;
-  else if (suffix == "T")
-    multiplier = 1e12;
-  else {
-    fmt::print("[ENVIRONMENT] ERROR: unknown frequency suffix '{}' in '{}'\n", suffix, s);
-    std::exit(-1);
-  }
-  auto ps = static_cast<int64_t>(std::round(1e12 / (value * multiplier)));
-  return champsim::chrono::picoseconds{ps};
-}
-
-// Parse a time string with suffix → std::any of the appropriate chrono type.
-// The suffix determines the exact stored type (must match consumer expectations).
-std::any parse_time_string(const std::string& s)
-{
-  auto [value, suffix] = parse_number_and_suffix(s);
-  auto int_val = static_cast<int64_t>(std::round(value));
-  if (suffix.empty() || suffix == "p")
-    return champsim::chrono::picoseconds{int_val};
-  else if (suffix == "n")
-    return champsim::chrono::nanoseconds{int_val};
-  else if (suffix == "u")
-    return champsim::chrono::microseconds{int_val};
-  else if (suffix == "m")
-    return champsim::chrono::milliseconds{int_val};
-  else if (suffix == "s")
-    return champsim::chrono::seconds{int_val};
-  fmt::print("[ENVIRONMENT] ERROR: unknown time suffix '{}' in '{}'\n", suffix, s);
-  std::exit(-1);
-}
-
-// Parse a bytes string with SI or IEC binary suffix → champsim::data::bytes.
-champsim::data::bytes parse_bytes_string(const std::string& s)
-{
-  auto [value, suffix] = parse_number_and_suffix(s);
-  auto int_val = static_cast<long long>(std::round(value));
-  if (suffix.empty())
-    return champsim::data::bytes{int_val};
-  // IEC binary prefixes
-  if (suffix == "Ki")
-    return champsim::data::kibibytes{int_val};
-  if (suffix == "Mi")
-    return champsim::data::mebibytes{int_val};
-  if (suffix == "Gi")
-    return champsim::data::gibibytes{int_val};
-  if (suffix == "Ti")
-    return champsim::data::tebibytes{int_val};
-  // SI decimal prefixes
-  if (suffix == "K")
-    return champsim::data::bytes{int_val * 1000LL};
-  if (suffix == "M")
-    return champsim::data::bytes{int_val * 1000000LL};
-  if (suffix == "G")
-    return champsim::data::bytes{int_val * 1000000000LL};
-  if (suffix == "T")
-    return champsim::data::bytes{int_val * 1000000000000LL};
-  fmt::print("[ENVIRONMENT] ERROR: unknown bytes suffix '{}' in '{}'\n", suffix, s);
-  std::exit(-1);
-}
-
-// Parse a bits string with SI suffix → champsim::data::bits.
-champsim::data::bits parse_bits_string(const std::string& s)
-{
-  auto [value, suffix] = parse_number_and_suffix(s);
-  auto int_val = static_cast<unsigned long long>(std::round(value));
-  if (suffix.empty())
-    return champsim::data::bits{int_val};
-  if (suffix == "K")
-    return champsim::data::bits{int_val * 1000ULL};
-  if (suffix == "M")
-    return champsim::data::bits{int_val * 1000000ULL};
-  if (suffix == "G")
-    return champsim::data::bits{int_val * 1000000000ULL};
-  fmt::print("[ENVIRONMENT] ERROR: unknown bits suffix '{}' in '{}'\n", suffix, s);
-  std::exit(-1);
-}
-
-// Try to parse a JSON object as a type-wrapped value, e.g. {"frequency": "4G"}
-// Returns true and sets the std::any result if recognized.
-bool try_parse_typed_value(const json& obj, std::any& out)
-{
-  if (!obj.is_object() || obj.size() != 1)
-    return false;
-  auto it = obj.begin();
-  const std::string& type_key = it.key();
-  const json& val = it.value();
-
-  if (type_key == "frequency" && val.is_string()) {
-    out = parse_frequency_string(val.get<std::string>());
-    return true;
-  } else if (type_key == "time" && val.is_string()) {
-    out = parse_time_string(val.get<std::string>());
-    return true;
-  } else if (type_key == "bytes" && val.is_string()) {
-    out = parse_bytes_string(val.get<std::string>());
-    return true;
-  } else if (type_key == "bits" && val.is_string()) {
-    out = parse_bits_string(val.get<std::string>());
-    return true;
-  } else if (type_key == "bandwidth") {
-    out = champsim::bandwidth::maximum_type{val.get<long long>()};
-    return true;
-  } else if (type_key == "optional_uint64") {
-    if (val.is_null())
-      out = std::optional<uint64_t>{};
-    else
-      out = std::optional<uint64_t>{val.get<uint64_t>()};
-    return true;
-  } else if (type_key == "null") {
-    std::string iface_name = val.get<std::string>();
-    out = interface_registry::make_null_pointer(iface_name);
-    return true;
-  } else if (type_key == "access_types" && val.is_array()) {
-    std::vector<access_type> result;
-    for (auto& elem : val) {
-      auto at = access_type_from_string(elem.get<std::string>());
-      if (at != access_type::NUM_TYPES)
-        result.push_back(at);
-    }
-    out = result;
-    return true;
-  }
-  return false;
-}
 
 // Try to parse an @-reference string, returning the referenced name if valid.
 std::optional<std::string> try_parse_ref(const std::string& s)
@@ -185,6 +39,10 @@ std::optional<std::string> try_parse_ref(const std::string& s)
     return s.substr(1);
   return std::nullopt;
 }
+
+// Check if a string is a $-variable (CLI arg reference)
+bool is_var(const std::string& s) { return !s.empty() && s[0] == '$'; }
+std::string var_name(const std::string& s) { return s.substr(1); }
 
 // Check if a JSON array is entirely @-references
 bool is_ref_array(const json& arr)
@@ -198,100 +56,189 @@ bool is_ref_array(const json& arr)
   return true;
 }
 
+// The value of a $-variable, which only the command line gives.
+json variable_value(const std::string& vn, const json& cli_args, const std::string& where)
+{
+  if (auto it = cli_args.find(vn); it != cli_args.end()) {
+    return *it;
+  }
+  fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used at {1}) was not given: pass --{0}\n", vn, where);
+  std::exit(-1);
+}
+
+// Replace every "$name" string in the configuration with its value, wherever it appears.
+void substitute_variables(json& node, const json& cli_args, const std::string& where)
+{
+  if (node.is_string() && is_var(node.get<std::string>())) {
+    node = variable_value(var_name(node.get<std::string>()), cli_args, where);
+  } else if (node.is_object()) {
+    const auto name = node.contains("name") && node["name"].is_string() ? node["name"].get<std::string>() : std::string{};
+    for (auto& [key, val] : node.items()) {
+      if (key != "_comment" && key != "_description") {
+        substitute_variables(val, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+      }
+    }
+  } else if (node.is_array()) {
+    for (std::size_t i = 0; i < node.size(); ++i) {
+      substitute_variables(node[i], cli_args, fmt::format("{}[{}]", where, i));
+    }
+  }
+}
+
+[[noreturn]] void malformed(const std::string& where, const std::string& problem)
+{
+  fmt::print("[ENVIRONMENT] ERROR: {}: {}\n", where, problem);
+  std::exit(-1);
+}
+
+// A module declaration has a name, an interface and a model, all strings, and may list children.
+// Every name in the configuration is used once.
+void check_module_declarations(const json& children, const std::string& where, std::set<std::string>& names)
+{
+  if (!children.is_array()) {
+    malformed(where, "\"children\" must be a list of module declarations");
+  }
+  for (std::size_t i = 0; i < children.size(); ++i) {
+    const auto& node = children[i];
+    auto here = fmt::format("{} children[{}]", where, i);
+    if (!node.is_object()) {
+      malformed(here, "a module declaration must be an object");
+    }
+    for (const auto* key : {"name", "module", "model"}) {
+      if (!node.contains(key) || !node[key].is_string() || node[key].get<std::string>().empty()) {
+        malformed(here, fmt::format("a module declaration needs \"{}\", a non-empty string", key));
+      }
+    }
+    here = fmt::format("'{}'", node["name"].get<std::string>());
+    if (!names.insert(node["name"].get<std::string>()).second) {
+      malformed(here, "this name is used by more than one module");
+    }
+    if (node.contains("globals") && !node["globals"].is_object()) {
+      malformed(here, "\"globals\" must be an object");
+    }
+    if (node.contains("children")) {
+      check_module_declarations(node["children"], here, names);
+    }
+  }
+}
+
+// The root keys the environment reads itself.
+void check_root(const json& config)
+{
+  const auto is_power_of_two = [](const json& value) {
+    return champsim::type_registry::is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
+  };
+  const std::string where{"the root"};
+  if (!config.contains("children")) {
+    malformed(where, "the configuration must contain a \"children\" list");
+  }
+  if (config.contains("block_size") && (!is_power_of_two(config["block_size"]) || config["block_size"].get<uint64_t>() < 2)) {
+    malformed(where, "\"block_size\" must be a power of two, in bytes");
+  }
+  if (config.contains("page_size") && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64})
+                                       || config["page_size"].get<uint64_t>() > std::numeric_limits<unsigned>::max())) {
+    malformed(where, "\"page_size\" must be a power of two, in bytes, larger than a block and below 4 GiB");
+  }
+  if (config.contains("globals") && !config["globals"].is_object()) {
+    malformed(where, "\"globals\" must be an object");
+  }
+  std::set<std::string> names;
+  check_module_declarations(config["children"], where, names);
+}
+
+// Add one JSON parameter. Env handles only structural cases (null skip, @-ref);
+// everything else flows through type_registry::try_convert, so new types are registry-only.
+// `written` is the parameter as the configuration wrote it, before its variables were replaced.
+void add_param(ModuleBuilder& builder, const std::string& key, const json& val, const json& written, const std::string& mod_name,
+               const std::map<std::string, std::any>& modules_by_name, const std::map<std::string, std::string>& module_interfaces)
+{
+  if (val.is_null()) {
+    return;
+  }
+  if (auto ref = val.is_string() ? try_parse_ref(val.get<std::string>()) : std::nullopt) {
+    const auto& rn = *ref;
+    auto mit = modules_by_name.find(rn);
+    if (mit == modules_by_name.end()) {
+      fmt::print("[ENVIRONMENT] ERROR: @-reference '{}' not found (used in '{}' param '{}')\n", rn, mod_name, key);
+      std::exit(-1);
+    }
+    builder.add_raw_parameter(key, mit->second);
+    return;
+  }
+  if (val.is_array() && is_ref_array(val)) {
+    std::vector<std::any> refs;
+    std::string ref_iface;
+    for (auto& elem : val) {
+      auto rn = *try_parse_ref(elem.get<std::string>());
+      auto mit = modules_by_name.find(rn);
+      if (mit == modules_by_name.end()) {
+        fmt::print("[ENVIRONMENT] ERROR: @-reference '{}' not found (in array param '{}' of '{}')\n", rn, key, mod_name);
+        std::exit(-1);
+      }
+      std::string curr_iface = module_interfaces.at(rn);
+      if (ref_iface.empty()) {
+        ref_iface = curr_iface;
+      } else if (curr_iface != ref_iface) {
+        fmt::print("[ENVIRONMENT] ERROR: mixed interface types in array '{}' of '{}': expected '{}', got '{}' for '{}'\n", key, mod_name, ref_iface, curr_iface,
+                   rn);
+        std::exit(-1);
+      }
+      refs.push_back(mit->second);
+    }
+    builder.add_raw_parameter(key, interface_registry::make_vector(ref_iface, refs));
+    return;
+  }
+
+  // Everything else: typed objects via named-type registrations, bare scalars/arrays via kind defaults.
+  std::any converted;
+  if (champsim::type_registry::try_convert(val, converted, fmt::format("'{}' {}", mod_name, key))) {
+    // A number or boolean that a variable supplied has no type until a module reads it.
+    if (written.is_string() && is_var(written.get<std::string>()) && !val.is_string()) {
+      converted = ModuleBuilder::variable_value{converted, val.dump()};
+    }
+    builder.add_raw_parameter(key, std::move(converted));
+    if (val.is_object() && val.contains("null")) {
+      builder.mark_configured_null(key);
+    }
+  }
+}
+
 // Populate a ModuleBuilder with parameters from a JSON node, with full type
 // support (typed objects, @-references, arrays, scalars) and recursive children.
 // This handles arbitrary nesting depth for submodules.
-void populate_builder(const json& node, ModuleBuilder& builder, const std::map<std::string, std::any>& modules_by_name,
-                      const std::map<std::string, std::string>& module_interfaces)
+void populate_builder(const json& node, const json& written, ModuleBuilder& builder, const std::map<std::string, std::any>& modules_by_name,
+                      const std::map<std::string, std::string>& module_interfaces, std::vector<ModuleBuilder::scope_frame_type> frames)
 {
   const std::string& name = builder.get_name();
 
+  // A "globals" object opens a lexical scope inherited by this module and everything
+  // beneath it (shadowable by more local defs); ordinary params stay module-local.
+  if (auto it = node.find("globals"); it != node.end() && it->is_object()) {
+    ModuleBuilder frame_builder{name + ".globals", "<scope>"};
+    for (auto& [key, val] : it->items()) {
+      add_param(frame_builder, key, val, written.at("globals").at(key), name, modules_by_name, module_interfaces);
+    }
+    frames.insert(std::begin(frames), std::make_shared<const std::map<std::string, std::any>>(frame_builder.get_parameters()));
+  }
+  builder.inherit_scope(frames);
+
   // Process all JSON parameters (skip reserved keys)
   for (auto& [key, val] : node.items()) {
-    if (key == "name" || key == "module" || key == "model" || key == "children" || key == "_comment")
+    if (key == "name" || key == "module" || key == "model" || key == "children" || key == "_comment" || key == "globals")
       continue;
-
-    if (val.is_null()) {
-      continue;
-    } else if (auto ref = val.is_string() ? try_parse_ref(val.get<std::string>()) : std::nullopt) {
-      const auto& rn = *ref;
-      auto mit = modules_by_name.find(rn);
-      if (mit == modules_by_name.end()) {
-        fmt::print("[ENVIRONMENT] ERROR: @-reference '{}' not found (used in '{}' param '{}')\n", rn, name, key);
-        std::exit(-1);
-      }
-      builder.add_raw_parameter(key, mit->second);
-    } else if (val.is_array() && is_ref_array(val)) {
-      std::vector<std::any> refs;
-      std::string ref_iface;
-      for (auto& elem : val) {
-        auto rn = *try_parse_ref(elem.get<std::string>());
-        auto mit = modules_by_name.find(rn);
-        if (mit == modules_by_name.end()) {
-          fmt::print("[ENVIRONMENT] ERROR: @-reference '{}' not found (in array param '{}' of '{}')\n", rn, key, name);
-          std::exit(-1);
-        }
-        std::string curr_iface = module_interfaces.at(rn);
-        if (ref_iface.empty()) {
-          ref_iface = curr_iface;
-        } else if (curr_iface != ref_iface) {
-          fmt::print("[ENVIRONMENT] ERROR: mixed interface types in array '{}' of '{}': expected '{}', got '{}' for '{}'\n", key, name, ref_iface, curr_iface,
-                     rn);
-          std::exit(-1);
-        }
-        refs.push_back(mit->second);
-      }
-      builder.add_raw_parameter(key, interface_registry::make_vector(ref_iface, refs));
-    } else if (val.is_object()) {
-      std::any typed_val;
-      if (try_parse_typed_value(val, typed_val)) {
-        builder.add_raw_parameter(key, std::move(typed_val));
-      } else {
-        builder.add_parameter(key, val);
-      }
-    } else if (val.is_boolean()) {
-      builder.add_parameter(key, val.get<bool>());
-    } else if (val.is_number_integer()) {
-      builder.add_parameter(key, val.get<int64_t>());
-    } else if (val.is_number_float()) {
-      builder.add_parameter(key, val.get<double>());
-    } else if (val.is_string()) {
-      builder.add_parameter(key, val.get<std::string>());
-    } else if (val.is_array()) {
-      if (!val.empty() && val[0].is_string()) {
-        std::vector<std::string> sv;
-        for (auto& e : val)
-          sv.push_back(e.get<std::string>());
-        builder.add_parameter(key, sv);
-      } else if (!val.empty() && val[0].is_array()) {
-        std::vector<std::array<uint32_t, 3>> dims;
-        for (std::size_t i = 0; i < val.size(); i++) {
-          std::array<uint32_t, 3> entry{};
-          for (std::size_t j = 0; j < val[i].size() && j < 3; j++) {
-            entry[j] = static_cast<uint32_t>(val[i][j].get<int64_t>());
-          }
-          dims.push_back(entry);
-        }
-        builder.add_parameter(key, dims);
-      } else {
-        builder.add_parameter(key, val);
-      }
-    }
+    add_param(builder, key, val, written.at(key), name, modules_by_name, module_interfaces);
   }
 
   // Recursively handle nested children as submodules
   if (node.contains("children")) {
-    for (auto& sub : node["children"]) {
-      if (!sub.contains("name") || !sub.contains("module") || !sub.contains("model")) {
-        fmt::print("[ENVIRONMENT] ERROR: submodule of '{}' missing 'name', 'module', or 'model'\n", name);
-        std::exit(-1);
-      }
+    for (std::size_t i = 0; i < node["children"].size(); ++i) {
+      const auto& sub = node["children"][i];
       std::string sub_iface = sub["module"].get<std::string>();
       std::string sub_name = sub["name"].get<std::string>();
       std::string sub_model = sub["model"].get<std::string>();
 
       ModuleBuilder child_builder{sub_name, sub_model};
-      populate_builder(sub, child_builder, modules_by_name, module_interfaces);
+      populate_builder(sub, written.at("children").at(i), child_builder, modules_by_name, module_interfaces, frames);
       builder.add_submodule(sub_iface, std::move(child_builder));
     }
   }
@@ -306,34 +253,64 @@ champsim::environment::environment(ModuleBuilder builder)
 {
   builder_params_[(builder.get_name().empty() ? "ENVIRONMENT" : builder.get_name())] = builder;
   json config = builder.get_parameter<json>("config_json");
+  auto cli_args = builder.get_parameter<json>("cli_args", true, json::object());
+  const json as_written = config;
+  substitute_variables(config, cli_args, "the root");
+  check_root(config);
 
   block_size_ = config.value("block_size", 64u);
   page_size_ = config.value("page_size", 4096u);
 
-  if (!config.contains("children")) {
-    fmt::print("[ENVIRONMENT] ERROR: config must contain a 'children' array\n");
-    std::exit(-1);
-  }
-
   auto& children = config["children"];
 
-  for (auto& child : children) {
-    if (!child.contains("name") || !child.contains("module") || !child.contains("model")) {
-      fmt::print("[ENVIRONMENT] ERROR: each child must have 'name', 'module', and 'model'\n");
-      std::exit(-1);
+  // Publish system-wide globals before construction: every non-reserved top-level scalar
+  // (and a root "globals" object) becomes a global visible via get_parameter fall-through.
+  {
+    auto& g = ModuleBuilder::globals();
+
+    static const std::set<std::string> reserved{"children",    "name",      "module", "model",      "_comment", "_description",
+                                                "environment", "num_cores", "phases", "cycle_skip", "globals"};
+    ModuleBuilder root_scope{"<root>", "<scope>"};
+    for (auto& [key, val] : config.items()) {
+      if (reserved.count(key) != 0 || val.is_structured() || val.is_null()) {
+        continue;
+      }
+      add_param(root_scope, key, val, as_written.at(key), "<root>", modules_by_name_, module_interfaces_);
+    }
+    if (auto it = config.find("globals"); it != config.end() && it->is_object()) {
+      for (auto& [key, val] : it->items()) {
+        add_param(root_scope, key, val, as_written.at("globals").at(key), "<root>", modules_by_name_, module_interfaces_);
+      }
+    }
+    for (const auto& [key, val] : root_scope.get_parameters()) {
+      g.add_raw_parameter(key, val);
     }
 
+    // Canonical system-wide values (derived where not configured)
+    g.add_parameter("block_size", block_size_);
+    g.add_parameter("page_size", page_size_);
+    g.add_parameter("log2_block_size", static_cast<unsigned>(champsim::lg2(block_size_)));
+    g.add_parameter("log2_page_size", static_cast<unsigned>(champsim::lg2(page_size_)));
+  }
+  // Sync cached address extents with the new globals so the hot path avoids a per-slice lookup.
+  champsim::refresh_address_extents();
+
+  for (std::size_t i = 0; i < children.size(); ++i) {
+    auto& child = children[i];
     std::string name = child["name"].get<std::string>();
     std::string iface = child["module"].get<std::string>();
     std::string model = child["model"].get<std::string>();
 
     auto mod_builder = ModuleBuilder{name, model};
 
-    // Populate parameters (with full type support) and submodules (recursive)
-    populate_builder(child, mod_builder, modules_by_name_, module_interfaces_);
+    populate_builder(child, as_written.at("children").at(i), mod_builder, modules_by_name_, module_interfaces_, {});
 
     // Create the module via the interface registry
     std::any typed_ptr = interface_registry::create(iface, mod_builder, static_cast<environment_module*>(this));
+    if (auto unbuilt = mod_builder.unrequested_submodules(); !unbuilt.empty()) {
+      fmt::print("[ENVIRONMENT] ERROR: children declared under an interface their parent does not build ({})\n", fmt::join(unbuilt, "; "));
+      std::exit(-1);
+    }
     modules_by_name_[name] = typed_ptr;
     module_interfaces_[name] = iface;
     builder_params_[name] = mod_builder;
@@ -349,26 +326,18 @@ champsim::environment::environment(ModuleBuilder builder)
     num_cpus_ = it->second.size();
   }
 
-  // Compute deadlock threshold purely from parameter types.
-  // Every champsim::chrono::picoseconds parameter is a time value; the minimum
-  // is the time quantum and the sum of all latencies is the worst-case total.
-  // sum/min gives worst-case cycles, floored at 500.
+  // Deadlock threshold, from the periods of the slowest and the fastest clock.
   {
     using ps_rep = champsim::chrono::picoseconds::rep;
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();
-    ps_rep sum_ps = 0;
-    for (auto& [name, bp] : builder_params_) {
-      for (auto& [key, val] : bp.get_parameters()) {
-        if (auto* p = std::any_cast<champsim::chrono::picoseconds>(&val)) {
-          if (p->count() > 0) {
-            min_ps = std::min(min_ps, p->count());
-            sum_ps += p->count();
-          }
-        }
-      }
+    ps_rep max_ps = 0;
+    for (const champsim::operable& op : typed_view<champsim::operable>("operable")) {
+      min_ps = std::min(min_ps, op.clock_period.to<ps_rep>());
+      max_ps = std::max(max_ps, op.clock_period.to<ps_rep>());
     }
-    if (min_ps < std::numeric_limits<ps_rep>::max() && min_ps > 0)
-      deadlock_cycles_ = static_cast<int>(std::max((sum_ps / min_ps) * 3, ps_rep{500}));
+    if (max_ps > 0) {
+      deadlock_cycles_ = deadlock_cycles_for(max_ps, min_ps);
+    }
   }
 }
 

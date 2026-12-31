@@ -224,7 +224,12 @@ private:
   template <typename OTHER_EXT>
   static extent_type maybe_dynamic(OTHER_EXT other) noexcept
   {
-    if constexpr (std::is_constructible_v<extent_type>) {
+    // Only the bare ``dynamic_extent`` needs runtime values copied from the
+    // source slice — its bounds aren't encoded anywhere else. Static extents
+    // bake bounds into the type, and the wrapper extents
+    // (page_number_extent, block_offset_extent, etc.) recover them from
+    // their default constructors (cached process globals).
+    if constexpr (!std::is_same_v<extent_type, champsim::dynamic_extent>) {
       (void)other;
       return extent_type{};
     } else {
@@ -401,7 +406,7 @@ public:
    * Increment the slice in place by the given amount.
    * The delta is interpreted in the domain of the slice. That is, the delta need not be scaled by ``1 << slice.lower_extent()``.
    */
-  constexpr self_type& operator+=(champsim::data::bytes delta) { return operator+=(delta.count()); }
+  constexpr self_type& operator+=(champsim::data::bytes delta) { return operator+=(delta.to<difference_type>()); }
 
   /**
    * Increment the slice by the given amount.
@@ -418,7 +423,7 @@ public:
    * Increment the slice by the given amount.
    * The delta is interpreted in the domain of the slice. That is, the delta need not be scaled by ``1 << slice.lower_extent()``.
    */
-  [[nodiscard]] constexpr self_type operator+(champsim::data::bytes delta) const { return operator+(delta.count()); }
+  [[nodiscard]] constexpr self_type operator+(champsim::data::bytes delta) const { return operator+(delta.to<difference_type>()); }
 
   /**
    * Decrement the slice in place by the given amount.
@@ -430,7 +435,7 @@ public:
    * Decrement the slice in place by the given amount.
    * The delta is interpreted in the domain of the slice. That is, the delta need not be scaled by ``1 << slice.lower_extent()``.
    */
-  constexpr self_type& operator-=(champsim::data::bytes delta) { return operator-=(delta.count()); }
+  constexpr self_type& operator-=(champsim::data::bytes delta) { return operator-=(delta.to<difference_type>()); }
 
   /**
    * Decrement the slice by the given amount.
@@ -442,7 +447,7 @@ public:
    * Decrement the slice by the given amount.
    * The delta is interpreted in the domain of the slice. That is, the delta need not be scaled by ``1 << slice.lower_extent()``.
    */
-  [[nodiscard]] constexpr self_type operator-(champsim::data::bytes delta) const { return operator-(delta.count()); }
+  [[nodiscard]] constexpr self_type operator-(champsim::data::bytes delta) const { return operator-(delta.to<difference_type>()); }
 
   /**
    * Increment the slice by one.

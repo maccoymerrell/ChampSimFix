@@ -7,6 +7,7 @@
 #include "legacy_environment.h"
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -22,6 +23,7 @@
 #include "champsim.h"
 #include "chrono.h"
 #include "defaults.hpp"
+#include "type_registry.h"
 #include "util/bits.h"
 
 using json = nlohmann::json;
@@ -36,31 +38,41 @@ int64_t freq_to_period(double freq_mhz) { return static_cast<int64_t>(1000000.0 
 // Helper: parse a size value that may be an integer or a string with suffix (e.g. "2MB", "4kB", "64B")
 int64_t parse_size_value(const json& val)
 {
-  if (val.is_number())
-    return val.get<int64_t>();
-  if (!val.is_string())
+  if (!val.is_number() && !val.is_string())
     return 0;
-  auto s = val.get<std::string>();
+  auto s = val.is_string() ? val.get<std::string>() : val.dump();
   // Ordered longest-suffix-first to avoid prefix ambiguity (e.g. "kB" before "k")
-  static const std::pair<std::string, int64_t> suffixes[] = {{"TiB", int64_t{1} << 40},
-                                                             {"TB", int64_t{1} << 40},
-                                                             {"GiB", int64_t{1} << 30},
-                                                             {"GB", int64_t{1} << 30},
-                                                             {"MiB", int64_t{1} << 20},
-                                                             {"MB", int64_t{1} << 20},
-                                                             {"kiB", int64_t{1} << 10},
-                                                             {"kB", int64_t{1} << 10},
-                                                             {"T", int64_t{1} << 40},
-                                                             {"G", int64_t{1} << 30},
-                                                             {"M", int64_t{1} << 20},
-                                                             {"k", int64_t{1} << 10},
-                                                             {"B", 1}};
-  for (auto& [suffix, mult] : suffixes) {
+  // Every unit here is a power of two, and is paired with the type registry's name for it
+  static const std::pair<std::string, std::string> suffixes[] = {{"TiB", "Ti"},
+                                                                 {"TB", "Ti"},
+                                                                 {"GiB", "Gi"},
+                                                                 {"GB", "Gi"},
+                                                                 {"MiB", "Mi"},
+                                                                 {"MB", "Mi"},
+                                                                 {"kiB", "Ki"},
+                                                                 {"kB", "Ki"},
+                                                                 {"T", "Ti"},
+                                                                 {"G", "Gi"},
+                                                                 {"M", "Mi"},
+                                                                 {"k", "Ki"},
+                                                                 {"B", ""}};
+  for (auto& [suffix, unit] : suffixes) {
     if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
-      return std::stoll(s.substr(0, s.size() - suffix.size())) * mult;
+      s.erase(s.size() - suffix.size());
+      s.erase(s.find_last_not_of(' ') + 1); // "2 MB"
+      s += unit;
+      break;
     }
   }
-  return std::stoll(s);
+  // The number is read as the type registry reads {"bytes": ...}, so it may have a fraction ("1.5MB")
+  try {
+    std::any size;
+    champsim::type_registry::convert({{"bytes", s}}, size);
+    return std::any_cast<champsim::data::bytes>(size).to<int64_t>();
+  } catch (const std::exception& e) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: cannot read the size {}: {}\n", val.dump(), e.what());
+    std::exit(-1);
+  }
 }
 
 // Helper: parse prefetch_activate string like "LOAD,PREFETCH" into access_type vector
@@ -109,6 +121,14 @@ std::vector<access_type> parse_pref_activate(const json& j)
       result.push_back(access_type::TRANSLATION);
   }
   return result;
+}
+
+// The name of a submodule built from a legacy module list. A list may repeat a model; every
+// instance needs its own name, so a repeat is numbered.
+std::string submodule_name(const std::string& owner, const std::string& model, std::map<std::string, int>& names_used)
+{
+  const auto repeat = names_used[model]++;
+  return repeat == 0 ? owner + "." + model : fmt::format("{}.{}.{}", owner, model, repeat + 1);
 }
 
 // Helper: parse replacement/prefetcher/branch/btb module name(s) from JSON into string vector
@@ -201,23 +221,75 @@ void add_json_params(ModuleBuilder& builder, const json& j, const std::map<std::
   }
 }
 
+// Helper: run a read of a key in a section of the configuration. A value there that is not of the
+// type the read takes ends the run with a message that names the section and the key.
+template <typename F, typename... Args>
+auto reading(const std::string& section, const std::string& key, F&& read, Args&&... args)
+{
+  try {
+    return read(std::forward<Args>(args)...);
+  } catch (const json::exception& e) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" in {} is not of the type the key takes: {}\n", key, section, e.what());
+    std::exit(-1);
+  }
+}
+
+// Helper: read a key of a section of the configuration, or the fallback if the section does not have it
+template <typename T>
+T read(const json& section, const std::string& name, const std::string& key, const T& fallback)
+{
+  return reading(name, key, [&] { return section.value(key, fallback); });
+}
+
+// Helper: the same, for one of the structs below, which holds its section as "config" beside its "name"
+template <typename Section, typename T>
+auto read(const Section& of, const std::string& key, const T& fallback) -> decltype(read(of.config, of.name, key, fallback))
+{
+  return read(of.config, of.name, key, fallback);
+}
+
+// Helper: read a frequency in MHz. Its clock period must be at least a picosecond.
+int read_frequency(const json& section, const std::string& name, const std::string& key, int fallback)
+{
+  constexpr int highest_mhz = 1000000;
+  auto frequency = read(section, name, key, fallback);
+  if (frequency < 1 || frequency > highest_mhz) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" in {} must be a frequency from 1 to {} MHz\n", key, name, highest_mhz);
+    std::exit(-1);
+  }
+  return frequency;
+}
+
+// Helper: read a bandwidth, which cannot be negative
+champsim::bandwidth::maximum_type read_bandwidth(const json& val, const std::string& json_key, const std::string& module_name)
+{
+  auto width = reading(module_name, json_key, [&] { return val.get<long long>(); });
+  if (width < 0) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" in {} must not be negative or too large\n", json_key, module_name);
+    std::exit(-1);
+  }
+  return champsim::bandwidth::maximum_type{width};
+}
+
 // Helper: set a bandwidth::maximum_type parameter from JSON if present
 void json_bandwidth(ModuleBuilder& builder, const json& j, const std::string& json_key, const std::string& param_name)
 {
   if (j.contains(json_key))
-    builder.add_parameter(param_name, champsim::bandwidth::maximum_type{j[json_key].get<long long>()});
+    builder.add_parameter(param_name, read_bandwidth(j[json_key], json_key, builder.get_name()));
 }
 
-void json_bandwidth_or_wrapped(ModuleBuilder& builder, const json& j, const std::string& json_key, const std::string& param_name)
+// "section" names the section j is, when it is not the builder's own
+void json_bandwidth_or_wrapped(ModuleBuilder& builder, const json& j, const std::string& json_key, const std::string& param_name,
+                               const std::string& section = {})
 {
   if (!j.contains(json_key))
     return;
 
   const auto& v = j.at(json_key);
   if (v.is_object() && v.contains("bandwidth"))
-    builder.add_parameter(param_name, champsim::bandwidth::maximum_type{v.at("bandwidth").get<long long>()});
+    builder.add_parameter(param_name, read_bandwidth(v.at("bandwidth"), json_key, section.empty() ? builder.get_name() : section));
   else
-    builder.add_parameter(param_name, champsim::bandwidth::maximum_type{v.get<long long>()});
+    builder.add_parameter(param_name, read_bandwidth(v, json_key, section.empty() ? builder.get_name() : section));
 }
 
 // Struct to hold info about a cache before construction
@@ -280,7 +352,7 @@ struct ul_pair {
 static champsim::modules::environment_module::register_module<champsim::legacy_environment> default_env_register("LEGACY_ENVIRONMENT");
 
 champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilder builder)
-{
+try {
   // Store the environment builder itself
   builder_params_[(builder.get_name().empty() ? "LEGACY_ENVIRONMENT" : builder.get_name())] = builder;
 
@@ -295,13 +367,44 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   // Accept pre-parsed JSON from the builder
   json config = builder.get_parameter<json>("config_json");
 
+  // Each section is an object; "ooo_cpu" is a list with at least one of them.
+  for (const auto* section : {"L1I", "L1D", "L2C", "ITLB", "DTLB", "STLB", "LLC", "PTW", "physical_memory", "virtual_memory"}) {
+    if (config.contains(section) && !config[section].is_object()) {
+      fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" must be an object\n", section);
+      std::exit(-1);
+    }
+  }
+  if (config.contains("ooo_cpu")
+      && (!config["ooo_cpu"].is_array() || config["ooo_cpu"].empty()
+          || !std::all_of(config["ooo_cpu"].begin(), config["ooo_cpu"].end(), [](const json& core) { return core.is_object(); }))) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"ooo_cpu\" must be a list of at least one object\n");
+    std::exit(-1);
+  }
+
   // Extract root config (support suffixed sizes like "64B", "4kB")
+  for (const auto* key : {"block_size", "page_size"}) {
+    if (config.contains(key) && (parse_size_value(config[key]) < 1 || parse_size_value(config[key]) > std::numeric_limits<unsigned>::max())) {
+      fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" must be a size of at least one byte and less than 4 GiB\n", key);
+      std::exit(-1);
+    }
+  }
   block_size_ = config.contains("block_size") ? static_cast<unsigned>(parse_size_value(config["block_size"])) : 64u;
   page_size_ = config.contains("page_size") ? static_cast<unsigned>(parse_size_value(config["page_size"])) : 4096u;
   unsigned log2_block_size = static_cast<unsigned>(champsim::lg2(block_size_));
   unsigned log2_page_size = static_cast<unsigned>(champsim::lg2(page_size_));
   std::size_t num_cores_cfg = config.value("num_cores", 1u);
   num_cpus_ = num_cores_cfg;
+
+  // Pre-construction: publish system-wide globals (readable via get_parameter fall-through).
+  {
+    auto& g = ModuleBuilder::globals();
+    g.add_parameter("block_size", block_size_);
+    g.add_parameter("page_size", page_size_);
+    g.add_parameter("log2_block_size", log2_block_size);
+    g.add_parameter("log2_page_size", log2_page_size);
+  }
+  // Sync the cached address extents with the freshly-published globals.
+  champsim::refresh_address_extents();
 
   // Parse cores from JSON
   auto cpu_json_array = config.value("ooo_cpu", json::array({json::object()}));
@@ -326,7 +429,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     core_config cc;
     cc.index = static_cast<int>(i);
     cc.name = fmt::format("cpu{}", i);
-    cc.frequency = cpu_json_array[i].value("frequency", 4000);
+    cc.frequency = read_frequency(cpu_json_array[i], cc.name, "frequency", 4000);
     cc.config = cpu_json_array[i];
 
     cc.l1i_name = fmt::format("{}_L1I", cc.name);
@@ -460,7 +563,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     int max_core_freq = core_cfgs.empty() ? 4000 : 0;
     for (auto& cc2 : core_cfgs)
       max_core_freq = std::max(max_core_freq, cc2.frequency);
-    c.frequency = llc_json.value("frequency", max_core_freq);
+    c.frequency = read_frequency(llc_json, "LLC", "frequency", max_core_freq);
     if (!llc_json.contains("frequency"))
       fmt::print(stderr, "[DEFAULT] LLC: frequency={} (inherited from max core frequency)\n", c.frequency);
     c.config = llc_json;
@@ -554,18 +657,18 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     auto cache_it = cache_cfgs.find(pair.lower_name);
     if (cache_it != cache_cfgs.end()) {
       auto& cc = cache_it->second;
-      rq_size = cc.config.value("rq_size", static_cast<int>(cc.queue_factor));
-      wq_size = cc.config.value("wq_size", static_cast<int>(cc.queue_factor));
-      pq_size = cc.config.value("pq_size", static_cast<int>(cc.queue_factor));
+      rq_size = read(cc, "rq_size", static_cast<int>(cc.queue_factor));
+      wq_size = read(cc, "wq_size", static_cast<int>(cc.queue_factor));
+      pq_size = read(cc, "pq_size", static_cast<int>(cc.queue_factor));
       offset_bits = cc.is_tlb ? log2_page_size : log2_block_size;
-      match_offset = cc.first_level || cc.config.value("wq_check_full_addr", false);
+      match_offset = cc.first_level || read(cc, "wq_check_full_addr", false);
     }
     // Check if the lower is a PTW
     else {
       bool is_ptw = false;
       for (auto& ptw : ptw_cfgs) {
         if (ptw.name == pair.lower_name) {
-          rq_size = ptw.config.value("rq_size", static_cast<int>(ptw.queue_factor));
+          rq_size = read(ptw, "rq_size", static_cast<int>(ptw.queue_factor));
           wq_size = 0;
           pq_size = 0;
           offset_bits = log2_page_size;
@@ -589,9 +692,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
         auto cache_check = cache_cfgs.find(pair.lower_name);
         if (cache_check != cache_cfgs.end()) {
           auto& cc2 = cache_check->second;
-          rq_size = cc2.config.value("rq_size", static_cast<int>(cc2.queue_factor));
-          wq_size = cc2.config.value("wq_size", static_cast<int>(cc2.queue_factor));
-          pq_size = cc2.config.value("pq_size", static_cast<int>(cc2.queue_factor));
+          rq_size = read(cc2, "rq_size", static_cast<int>(cc2.queue_factor));
+          wq_size = read(cc2, "wq_size", static_cast<int>(cc2.queue_factor));
+          pq_size = read(cc2, "pq_size", static_cast<int>(cc2.queue_factor));
           offset_bits = cc2.is_tlb ? log2_page_size : log2_block_size;
           match_offset = true;
         }
@@ -613,7 +716,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   json pmem_json = config.value("physical_memory", json::object());
   {
     // Support "frequency" as alias for "data_rate" (frequency == data_rate in DRAM context)
-    int data_rate = pmem_json.value("data_rate", pmem_json.value("frequency", 3200));
+    int data_rate = read_frequency(pmem_json, "physical_memory", "data_rate", read_frequency(pmem_json, "physical_memory", "frequency", 3200));
     auto dram_builder = ModuleBuilder{"DRAM", "DEFAULT_MEMORY_CONTROLLER", champsim::defaults::default_memory_controller()};
     dram_builder.add_parameter("dbus_period", champsim::chrono::picoseconds{freq_to_period(data_rate)})
         .add_parameter("mc_period", champsim::chrono::picoseconds{freq_to_period(data_rate / 2.0)});
@@ -621,10 +724,10 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     // DRAM timing parameters: prefer n* names (cycle counts), accept deprecated t* names
     auto dram_timing = [&](const char* legacy_tUpper, const char* legacy_nUpper, int default_val) {
       if (pmem_json.contains(legacy_nUpper))
-        return pmem_json.value(legacy_nUpper, default_val);
+        return read(pmem_json, "physical_memory", legacy_nUpper, default_val);
       if (pmem_json.contains(legacy_tUpper)) {
         fmt::print(stderr, "[WARNING] physical_memory.{} is deprecated, use {} instead\n", legacy_tUpper, legacy_nUpper);
-        return pmem_json.value(legacy_tUpper, default_val);
+        return read(pmem_json, "physical_memory", legacy_tUpper, default_val);
       }
       return default_val;
     };
@@ -632,17 +735,17 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
         .add_parameter("n_rcd", dram_timing("tRCD", "nRCD", 24))
         .add_parameter("n_cas", dram_timing("tCAS", "nCAS", 24))
         .add_parameter("n_ras", dram_timing("tRAS", "nRAS", 52))
-        .add_parameter("refresh_period", champsim::chrono::microseconds{1000 * pmem_json.value("refresh_period", 32)})
-        .add_parameter("rq_size", pmem_json.value("rq_size", 64))
-        .add_parameter("wq_size", pmem_json.value("wq_size", 64))
-        .add_parameter("channels", pmem_json.value("channels", 1))
-        .add_parameter("channel_width", champsim::data::bytes{pmem_json.value("channel_width", 8)})
-        .add_parameter("rows", pmem_json.value("bank_rows", 65536))
-        .add_parameter("columns", pmem_json.value("bank_columns", 1024))
-        .add_parameter("ranks", pmem_json.value("ranks", 1))
-        .add_parameter("bankgroups", pmem_json.value("bankgroups", 8))
-        .add_parameter("banks", pmem_json.value("banks", 4))
-        .add_parameter("refreshes_per_period", pmem_json.value("refreshes_per_period", 8192));
+        .add_parameter("refresh_period", champsim::chrono::microseconds{1000 * read(pmem_json, "physical_memory", "refresh_period", 32)})
+        .add_parameter("rq_size", read(pmem_json, "physical_memory", "rq_size", 64))
+        .add_parameter("wq_size", read(pmem_json, "physical_memory", "wq_size", 64))
+        .add_parameter("channels", read(pmem_json, "physical_memory", "channels", 1))
+        .add_parameter("channel_width", champsim::data::bytes{read(pmem_json, "physical_memory", "channel_width", 8)})
+        .add_parameter("rows", read(pmem_json, "physical_memory", "bank_rows", 65536))
+        .add_parameter("columns", read(pmem_json, "physical_memory", "bank_columns", 1024))
+        .add_parameter("ranks", read(pmem_json, "physical_memory", "ranks", 1))
+        .add_parameter("bankgroups", read(pmem_json, "physical_memory", "bankgroups", 8))
+        .add_parameter("banks", read(pmem_json, "physical_memory", "banks", 4))
+        .add_parameter("refreshes_per_period", read(pmem_json, "physical_memory", "refreshes_per_period", 8192));
 
     std::vector<channel_module*> dram_ul_channels;
     for (auto idx : find_upper_indices("DRAM"))
@@ -656,22 +759,27 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   // ====== Build vmem ======
   json vmem_json = config.value("virtual_memory", json::object());
   {
+    if (vmem_json.contains("pte_page_size")
+        && (parse_size_value(vmem_json["pte_page_size"]) < 1 || parse_size_value(vmem_json["pte_page_size"]) > std::numeric_limits<int>::max())) {
+      fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"pte_page_size\" in virtual_memory must be a size of at least one byte and less than 2 GiB\n");
+      std::exit(-1);
+    }
     // minor_fault_penalty is an absolute time in nanoseconds (vmem has no clock).
     // Convert ns -> ps (* 1000) for internal chrono representation.
-    int64_t minor_fault_ns = vmem_json.value("minor_fault_penalty", 200);
+    int64_t minor_fault_ns = read(vmem_json, "virtual_memory", "minor_fault_penalty", 200);
 
     auto vmem_builder = ModuleBuilder{"VMEM", "DEFAULT_VMEM", champsim::defaults::default_vmem()};
     vmem_builder
         .add_parameter("page_table_page_size",
                        champsim::data::bytes{vmem_json.contains("pte_page_size") ? static_cast<int>(parse_size_value(vmem_json["pte_page_size"])) : 4096})
-        .add_parameter("page_table_levels", vmem_json.value("num_levels", 5))
+        .add_parameter("page_table_levels", read(vmem_json, "virtual_memory", "num_levels", 5))
         .add_parameter("minor_fault_penalty", champsim::chrono::picoseconds{minor_fault_ns * 1000})
         .add_parameter("dram", DRAM);
 
     // CT treats boolean false as "no shuffle" and any integer (even 0) as a seed value.
     // Only disable shuffling when the JSON value is explicitly boolean false.
     bool no_shuffle = vmem_json.contains("randomization") && vmem_json["randomization"].is_boolean() && vmem_json["randomization"].get<bool>() == false;
-    auto randomization_int = vmem_json.value("randomization", 1);
+    auto randomization_int = read(vmem_json, "virtual_memory", "randomization", 1);
     vmem_builder.add_parameter("randomization_seed",
                                no_shuffle ? std::optional<uint64_t>{} : std::optional<uint64_t>{static_cast<uint64_t>(randomization_int)});
 
@@ -699,11 +807,10 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     json_bandwidth(ptw_builder, pc.config, "max_write", "max_fill");
 
     // PSCL dimensions
-    std::vector<std::array<uint32_t, 3>> pscl_dims{
-        {5, static_cast<uint32_t>(pc.config.value("pscl5_set", 1)), static_cast<uint32_t>(pc.config.value("pscl5_way", 2))},
-        {4, static_cast<uint32_t>(pc.config.value("pscl4_set", 1)), static_cast<uint32_t>(pc.config.value("pscl4_way", 4))},
-        {3, static_cast<uint32_t>(pc.config.value("pscl3_set", 2)), static_cast<uint32_t>(pc.config.value("pscl3_way", 4))},
-        {2, static_cast<uint32_t>(pc.config.value("pscl2_set", 4)), static_cast<uint32_t>(pc.config.value("pscl2_way", 8))}};
+    std::vector<std::array<uint32_t, 3>> pscl_dims{{5, static_cast<uint32_t>(read(pc, "pscl5_set", 1)), static_cast<uint32_t>(read(pc, "pscl5_way", 2))},
+                                                   {4, static_cast<uint32_t>(read(pc, "pscl4_set", 1)), static_cast<uint32_t>(read(pc, "pscl4_way", 4))},
+                                                   {3, static_cast<uint32_t>(read(pc, "pscl3_set", 2)), static_cast<uint32_t>(read(pc, "pscl3_way", 4))},
+                                                   {2, static_cast<uint32_t>(read(pc, "pscl2_set", 4)), static_cast<uint32_t>(read(pc, "pscl2_way", 8))}};
     ptw_builder.add_parameter("pscl_dims", pscl_dims);
 
     builder_params_[pc.name] = ptw_builder;
@@ -730,10 +837,11 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     // Clear defaults' submodules first since we always rebuild from JSON/defaults
     {
       cache_builder.clear_submodules("prefetcher");
-      auto pref_models = parse_module_list(cc.config, "prefetcher", "no");
-      auto pref_params = parse_module_params(cc.config, "prefetcher");
+      auto pref_models = reading(cc.name, "prefetcher", parse_module_list, cc.config, "prefetcher", "no");
+      auto pref_params = reading(cc.name, "prefetcher", parse_module_params, cc.config, "prefetcher");
+      std::map<std::string, int> names_used;
       for (auto& model_name : pref_models) {
-        auto sub = ModuleBuilder{cache_name + "." + model_name, model_name};
+        auto sub = ModuleBuilder{submodule_name(cache_name, model_name, names_used), model_name};
         if (auto it = pref_params.find(model_name); it != pref_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -743,10 +851,11 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     }
     {
       cache_builder.clear_submodules("replacement");
-      auto repl_models = parse_module_list(cc.config, "replacement", "lru");
-      auto repl_params = parse_module_params(cc.config, "replacement");
+      auto repl_models = reading(cc.name, "replacement", parse_module_list, cc.config, "replacement", "lru");
+      auto repl_params = reading(cc.name, "replacement", parse_module_params, cc.config, "replacement");
+      std::map<std::string, int> names_used;
       for (auto& model_name : repl_models) {
-        auto sub = ModuleBuilder{cache_name + "." + model_name, model_name};
+        auto sub = ModuleBuilder{submodule_name(cache_name, model_name, names_used), model_name};
         if (auto it = repl_params.find(model_name); it != repl_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -766,17 +875,17 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       bool has_hit = cc.config.contains("hit_latency");
       bool has_fill = cc.config.contains("fill_latency");
       if (has_total) {
-        auto total = cc.config["latency"].get<int64_t>();
+        auto total = read(cc, "latency", int64_t{});
         int64_t hit, fill;
         if (has_hit && has_fill) {
-          hit = cc.config["hit_latency"].get<int64_t>();
-          fill = cc.config["fill_latency"].get<int64_t>();
+          hit = read(cc, "hit_latency", int64_t{});
+          fill = read(cc, "fill_latency", int64_t{});
         } else if (has_hit) {
-          hit = cc.config["hit_latency"].get<int64_t>();
+          hit = read(cc, "hit_latency", int64_t{});
           fill = total - hit;
           fmt::print(stderr, "[DEFAULT] {}: fill_latency={} (derived from latency={} - hit_latency={})\n", cc.name, std::max(fill, int64_t{1}), total, hit);
         } else if (has_fill) {
-          fill = cc.config["fill_latency"].get<int64_t>();
+          fill = read(cc, "fill_latency", int64_t{});
           hit = total - fill;
           fmt::print(stderr, "[DEFAULT] {}: hit_latency={} (derived from latency={} - fill_latency={})\n", cc.name, std::max(hit, int64_t{1}), total, fill);
         } else {
@@ -794,19 +903,19 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       auto total_bytes = parse_size_value(cc.config["size"]);
       unsigned offset = cc.is_tlb ? log2_page_size : log2_block_size;
       if (!cc.config.contains("sets") && !cc.config.contains("ways")) {
-        // Use default ways, derive sets
-        auto default_ways = cc.defaults_builder.get_parameter<uint32_t>("num_ways");
+        // Use default ways, derive sets. Read default from the param map directly to avoid a spurious dump line.
+        auto default_ways = std::any_cast<uint32_t>(cc.defaults_builder.get_parameters().at("num_ways"));
         auto derived_sets = champsim::next_pow2(static_cast<uint32_t>(total_bytes / (default_ways * (1u << offset))));
         fmt::print(stderr, "[DEFAULT] {}: num_sets={} (derived from size={}, default ways={}, offset_bits={})\n", cc.name, derived_sets, total_bytes,
                    default_ways, offset);
         cache_builder.add_parameter("num_sets", derived_sets);
       } else if (cc.config.contains("ways") && !cc.config.contains("sets")) {
-        auto ways = cc.config["ways"].get<uint32_t>();
+        auto ways = read(cc, "ways", uint32_t{});
         auto derived_sets = champsim::next_pow2(static_cast<uint32_t>(total_bytes / (ways * (1u << offset))));
         fmt::print(stderr, "[DEFAULT] {}: num_sets={} (derived from size={}, ways={}, offset_bits={})\n", cc.name, derived_sets, total_bytes, ways, offset);
         cache_builder.add_parameter("num_sets", derived_sets);
       } else if (cc.config.contains("sets") && !cc.config.contains("ways")) {
-        auto sets = cc.config["sets"].get<uint32_t>();
+        auto sets = read(cc, "sets", uint32_t{});
         auto derived_ways = static_cast<uint32_t>(total_bytes / (sets * (1u << offset)));
         fmt::print(stderr, "[DEFAULT] {}: num_ways={} (derived from size={}, sets={}, offset_bits={})\n", cc.name, derived_ways, total_bytes, sets, offset);
         cache_builder.add_parameter("num_ways", derived_ways);
@@ -820,10 +929,10 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     json_bandwidth(cache_builder, cc.config, "max_fill", "max_fill_bandwidth");
     // prefetch_activate needs special parsing
     if (cc.config.contains("prefetch_activate"))
-      cache_builder.add_parameter("pref_activate_mask", parse_pref_activate(cc.config["prefetch_activate"]));
+      cache_builder.add_parameter("pref_activate_mask", reading(cc.name, "prefetch_activate", parse_pref_activate, cc.config["prefetch_activate"]));
 
     // Apply wq_check_full_addr to cache match_offset_bits (for dump parity with CT)
-    if (cc.first_level || cc.config.value("wq_check_full_addr", false))
+    if (cc.first_level || read(cc, "wq_check_full_addr", false))
       cache_builder.add_parameter("match_offset_bits", true);
 
     // ====== CT-compatible derived defaults ======
@@ -835,7 +944,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       std::size_t num_uppers = std::max(ul_indices.size(), std::size_t{1});
 
       if (!cc.config.contains("sets") && !cc.config.contains("size")) {
-        uint32_t base_sets = cc.defaults_builder.get_parameter<uint32_t>("num_sets");
+        // Read base from the param map directly to avoid a spurious dump line.
+        uint32_t base_sets = std::any_cast<uint32_t>(cc.defaults_builder.get_parameters().at("num_sets"));
         uint32_t scaled_sets = champsim::next_pow2(static_cast<uint32_t>(base_sets * num_uppers));
         if (num_uppers > 1)
           fmt::print(stderr, "[DEFAULT] {}: num_sets={} (scaled from base={} x {} upper levels)\n", cc.name, scaled_sets, base_sets, num_uppers);
@@ -909,10 +1019,11 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     // Build branch predictor submodules
     {
       core_builder.clear_submodules("branch_predictor");
-      auto bp_models = parse_module_list(cc.config, "branch_predictor", "hashed_perceptron");
-      auto bp_params = parse_module_params(cc.config, "branch_predictor");
+      auto bp_models = reading(cc.name, "branch_predictor", parse_module_list, cc.config, "branch_predictor", "hashed_perceptron");
+      auto bp_params = reading(cc.name, "branch_predictor", parse_module_params, cc.config, "branch_predictor");
+      std::map<std::string, int> names_used;
       for (auto& model : bp_models) {
-        auto sub = ModuleBuilder{cc.name + "." + model, model};
+        auto sub = ModuleBuilder{submodule_name(cc.name, model, names_used), model};
         if (auto it = bp_params.find(model); it != bp_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -923,10 +1034,11 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     // Build BTB submodules
     {
       core_builder.clear_submodules("btb");
-      auto btb_models = parse_module_list(cc.config, "btb", "basic_btb");
-      auto btb_params = parse_module_params(cc.config, "btb");
+      auto btb_models = reading(cc.name, "btb", parse_module_list, cc.config, "btb", "basic_btb");
+      auto btb_params = reading(cc.name, "btb", parse_module_params, cc.config, "btb");
+      std::map<std::string, int> names_used;
       for (auto& model : btb_models) {
-        auto sub = ModuleBuilder{cc.name + "." + model, model};
+        auto sub = ModuleBuilder{submodule_name(cc.name, model, names_used), model};
         if (auto it = btb_params.find(model); it != btb_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -950,8 +1062,8 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
                      {"window_size", "dib_window"},
                      {"hit_buffer_size", "dib_hit_buffer_size"},
                      {"dib_hit_buffer_size", "dib_hit_buffer_size"}});
-    json_bandwidth_or_wrapped(core_builder, dib_json, "inorder_width", "dib_inorder_width");
-    json_bandwidth_or_wrapped(core_builder, dib_json, "dib_inorder_width", "dib_inorder_width");
+    json_bandwidth_or_wrapped(core_builder, dib_json, "inorder_width", "dib_inorder_width", "DIB");
+    json_bandwidth_or_wrapped(core_builder, dib_json, "dib_inorder_width", "dib_inorder_width", "DIB");
 
     // Also accept DIB parameters directly in each core config when they use the "dib_" prefix.
     // These override values from the legacy "DIB" object when both are present.
@@ -982,10 +1094,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     int dram_mc_freq = data_rate / 2;
     max_freq = std::max(max_freq, dram_mc_freq);
     min_freq = std::min(min_freq, dram_mc_freq);
-    if (min_freq <= 0)
-      min_freq = 1;
-    int64_t ratio = std::max(int64_t{1}, static_cast<int64_t>(max_freq) / min_freq);
-    deadlock_cycles_ = static_cast<int>(std::min(ratio * 500000, int64_t{std::numeric_limits<int>::max()}));
+    deadlock_cycles_ = deadlock_cycles_for(max_freq, min_freq);
   }
 
   // Populate generic storage from local variables
@@ -1010,6 +1119,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     modules_by_type_["channel"].push_back(ch);
     module_order_.emplace_back(ch->NAME, "channel");
   }
+} catch (const json::exception& e) {
+  fmt::print("[LEGACY_ENVIRONMENT] ERROR: a value in the configuration is not of the type its key takes: {}\n", e.what());
+  std::exit(-1);
 }
 
 // ====== View function ======

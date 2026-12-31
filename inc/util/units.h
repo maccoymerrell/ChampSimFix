@@ -21,6 +21,7 @@
 #include <numeric>
 #include <ratio>
 #include <string_view>
+#include <type_traits>
 #include <fmt/core.h>
 #include <fmt/ostream.h>
 
@@ -39,9 +40,9 @@ inline constexpr unsigned bits_per_byte = 8;
 
 /**
  * A class to represent data sizes as they are passed around the program.
- * This type is modeled after ``std::chrono::duration``. The units are known as part of the size, but the types are convertible.
+ * The size is held as an exact number of bytes. The units are views of it: they convert to each other without loss, and only ``to()`` yields a number.
  *
- * \tparam Rep The type of the underlying representation.
+ * \tparam Rep The type of the underlying number of bytes.
  * \tparam Unit A specialization of `std::ratio` that represents the multiple of a single byte.
  */
 template <typename Rep, typename Unit>
@@ -53,10 +54,17 @@ public:
   constexpr static auto byte_multiple{unit::num};
 
 private:
-  rep m_count{};
+  rep m_bytes{};
 
   template <typename Rep2, typename Unit2>
   friend class size;
+
+  template <class Rep1, class Unit1, class Rep2, class Unit2>
+  friend constexpr auto operator/(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& rhs);
+  template <class Rep1, class Unit1, class Rep2, class Unit2>
+  friend constexpr auto operator==(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& rhs);
+  template <class Rep1, class Unit1, class Rep2, class Unit2>
+  friend constexpr auto operator<(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& rhs);
 
 public:
   size() = default;
@@ -64,9 +72,12 @@ public:
   size<Rep, Unit>& operator=(const size<Rep, Unit>& other) = default;
 
   /**
-   * Construct the size with the given value
+   * Construct the given number of this unit. A fractional number is kept to the whole byte.
    */
-  constexpr explicit size(rep other) : m_count(other) {}
+  template <typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+  constexpr explicit size(T other) : m_bytes(static_cast<rep>(other * static_cast<std::common_type_t<T, rep>>(byte_multiple)))
+  {
+  }
 
   /**
    * Implicitly convert between data sizes.
@@ -79,54 +90,59 @@ public:
    * \endcode
    */
   template <typename Rep2, typename Unit2>
-  constexpr size(const size<Rep2, Unit2>& other)
+  constexpr size(const size<Rep2, Unit2>& other) : m_bytes(other.m_bytes)
   {
-    using conversion = typename std::ratio_divide<Unit2, Unit>::type;
-    m_count = other.m_count * conversion::num / conversion::den;
   }
 
   /**
-   * Unwrap the underlying value.
+   * The value as a number of this unit: truncated toward zero for an integral ``T``, exact for a floating-point ``T``.
    */
-  constexpr auto count() const { return m_count; }
+  template <typename T>
+  constexpr T to() const
+  {
+    if constexpr (std::is_integral_v<T>)
+      return static_cast<T>(m_bytes / byte_multiple);
+    else
+      return static_cast<T>(static_cast<double>(m_bytes) / static_cast<double>(byte_multiple));
+  }
 
   constexpr size<Rep, Unit> operator+() const { return *this; }
 
-  constexpr size<Rep, Unit> operator-() const { return size<Rep, Unit>{-m_count}; }
+  constexpr size<Rep, Unit> operator-() const { return size<Rep, Unit>{} -= *this; }
 
   constexpr size<Rep, Unit>& operator+=(const size<Rep, Unit>& other)
   {
-    m_count += other.count();
+    m_bytes += other.m_bytes;
     return *this;
   }
 
   constexpr size<Rep, Unit>& operator-=(const size<Rep, Unit>& other)
   {
-    m_count -= other.count();
+    m_bytes -= other.m_bytes;
     return *this;
   }
 
   constexpr size<Rep, Unit>& operator*=(const rep& other)
   {
-    m_count *= other;
+    m_bytes *= other;
     return *this;
   }
 
   constexpr size<Rep, Unit>& operator/=(const rep& other)
   {
-    m_count /= other;
+    m_bytes /= other;
     return *this;
   }
 
   constexpr size<Rep, Unit>& operator%=(const rep& other)
   {
-    m_count %= other;
+    m_bytes %= other * byte_multiple;
     return *this;
   }
 
   constexpr size<Rep, Unit>& operator%=(const size<Rep, Unit>& other)
   {
-    m_count %= other.count();
+    m_bytes %= other.m_bytes;
     return *this;
   }
 };
@@ -176,8 +192,7 @@ auto constexpr operator/(const size<Rep1, Unit1>& lhs, const Rep2& rhs)
 template <class Rep1, class Unit1, class Rep2, class Unit2>
 auto constexpr operator/(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& rhs)
 {
-  using joined_type = typename std::common_type<std::decay_t<decltype(lhs)>, std::decay_t<decltype(rhs)>>::type;
-  return joined_type{lhs}.count() / joined_type{rhs}.count();
+  return lhs.m_bytes / rhs.m_bytes;
 }
 
 template <class Rep1, class Unit1, class Rep2>
@@ -201,8 +216,7 @@ auto constexpr operator%(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& 
 template <class Rep1, class Unit1, class Rep2, class Unit2>
 auto constexpr operator==(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& rhs)
 {
-  using comparison_type = typename std::common_type<std::decay_t<decltype(lhs)>, std::decay_t<decltype(rhs)>>::type;
-  return comparison_type{lhs}.count() == comparison_type{rhs}.count();
+  return lhs.m_bytes == rhs.m_bytes;
 }
 
 template <class Rep1, class Unit1, class Rep2, class Unit2>
@@ -214,8 +228,7 @@ auto constexpr operator!=(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>&
 template <class Rep1, class Unit1, class Rep2, class Unit2>
 auto constexpr operator<(const size<Rep1, Unit1>& lhs, const size<Rep2, Unit2>& rhs)
 {
-  using comparison_type = typename std::common_type<std::decay_t<decltype(lhs)>, std::decay_t<decltype(rhs)>>::type;
-  return comparison_type{lhs}.count() < comparison_type{rhs}.count();
+  return lhs.m_bytes < rhs.m_bytes;
 }
 
 template <class Rep1, class Unit1, class Rep2, class Unit2>
@@ -318,7 +331,7 @@ struct fmt::formatter<champsim::data::size<Rep, Unit>> {
     if (suffix_it != std::end(suffix_map)) {
       suffix = suffix_it->second;
     }
-    return fmt::format_to(ctx.out(), "{} {}", val.count(), suffix);
+    return fmt::format_to(ctx.out(), "{} {}", val.template to<double>(), suffix);
   }
 };
 
