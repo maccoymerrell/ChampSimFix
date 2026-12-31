@@ -187,7 +187,7 @@ TEST_CASE("A heartbeat's own frequency takes precedence over the global heartbea
 }
 
 TEST_CASE("The heartbeat interval defaults to 10M when nothing configures it") {
-    REQUIRE_FALSE(champsim::modules::ModuleBuilder::globals().has_parameter("heartbeat_frequency"));
+    REQUIRE_FALSE(champsim::modules::ModuleBuilder::globals().get_parameters().count("heartbeat_frequency") != 0);
 
     std::ostringstream capture{};
     champsim::listeners::heartbeat hb{champsim::modules::ModuleBuilder{"hb", "HEARTBEAT"}};

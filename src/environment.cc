@@ -11,7 +11,6 @@
 #include "environment.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -80,9 +79,6 @@ json variable_value(const std::string& vn, const json& root, const json& cli_arg
   }
   if (value != nullptr) {
     fmt::print("[ENVIRONMENT] ERROR: $-variable '{}' (used at {}) is defined in terms of itself\n", vn, where);
-  } else if (vn.size() > 5 && vn.compare(0, 5, "trace") == 0
-             && std::all_of(std::next(std::begin(vn), 5), std::end(vn), [](unsigned char c) { return std::isdigit(c) != 0; })) {
-    fmt::print("[ENVIRONMENT] ERROR: the configuration reads ${} (used at {}), but that many traces were not given on the command line\n", vn, where);
   } else {
     fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used at {1}) was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, where);
   }

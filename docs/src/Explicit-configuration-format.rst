@@ -414,9 +414,7 @@ The reserved top-level keys are ``children``, ``globals``, ``environment``, ``cy
 ``_description``. A global reaches every module that reads a parameter of that
 name and is not given one itself: a top-level ``"frequency"``, ``"deadlock_cycles"`` or
 ``"repeat"`` sets the heartbeat's interval, a phase controller's threshold or every trace
-producer's ``repeat``. A phase controller's ``phases``, ``warmup_length`` and
-``simulation_length`` are the exception; they are read only from the controller's own
-declaration.
+producer's ``repeat``.
 
 A ``"globals"`` object on any module opens a *lexical scope*: its keys are visible to
 that module and everything beneath it in the tree, shadowing outer scopes, and shadowed

@@ -169,10 +169,7 @@ class default_phase_controller : public champsim::modules::phase_controller
 
   static std::vector<champsim::module_lifecycle*> parse_governed(champsim::modules::ModuleBuilder& builder)
   {
-    if (builder.has_parameter("governs")) {
-      return builder.get_parameter<std::vector<champsim::module_lifecycle*>>("governs");
-    }
-    return {}; // empty => the interface governs all module_lifecycle modules
+    return builder.get_parameter<std::vector<champsim::module_lifecycle*>>("governs", true, {}); // empty => the interface governs all module_lifecycle modules
   }
 
   static std::vector<champsim::phase_info> parse_phases(champsim::modules::ModuleBuilder& builder)
@@ -181,12 +178,8 @@ class default_phase_controller : public champsim::modules::phase_controller
     auto malformed = [&builder](const std::string& requirement) {
       builder.bad_parameter("phases", requirement);
     };
-    const bool has_lengths = builder.has_parameter("warmup_length") || builder.has_parameter("simulation_length");
-    if (builder.has_parameter("phases")) {
-      if (has_lengths) {
-        malformed("must not be given together with warmup_length or simulation_length");
-      }
-      const auto listed = builder.get_parameter<nlohmann::json>("phases", true, nlohmann::json{});
+    const auto listed = builder.get_parameter<nlohmann::json>("phases", true, nlohmann::json{});
+    if (!listed.is_null()) {
       if (!listed.is_array()) {
         malformed("must be a list of phases");
       }
@@ -217,16 +210,14 @@ class default_phase_controller : public champsim::modules::phase_controller
         pi.length = p.value("length", uint64_t{0});
         phases.push_back(pi);
       }
-    } else if (has_lengths) {
-      // Read from this controller's own declaration only: a length it leaves out is 0, whatever an enclosing scope holds
-      uint64_t wlen = builder.has_parameter("warmup_length") ? builder.get_parameter<uint64_t>("warmup_length") : 0ULL;
-      uint64_t slen = builder.has_parameter("simulation_length") ? builder.get_parameter<uint64_t>("simulation_length") : 0ULL;
+    } else {
+      uint64_t wlen = builder.get_parameter<uint64_t>("warmup_length", true, 0ULL);
+      uint64_t slen = builder.get_parameter<uint64_t>("simulation_length", true, 0ULL);
       phases = {
           champsim::phase_info{"Warmup", true, false, wlen},
           champsim::phase_info{"Simulation", false, true, slen},
       };
     }
-    // If neither is set, phases stays empty — the caller owns the phase list.
     return phases;
   }
 
