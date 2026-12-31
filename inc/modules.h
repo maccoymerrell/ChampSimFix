@@ -273,21 +273,6 @@ public:
     exit(-1);
   }
 
-  /**
-   * Retrieve a parameter whose value must be at least ``lowest``.
-   * The simulator exits with an error naming the parameter otherwise.
-   * ``optional`` and ``default_value`` are as for get_parameter; the default is not held to the bound.
-   */
-  template <typename T>
-  T get_parameter_at_least(std::string name, T lowest, bool optional = false, T default_value = T{}) const
-  {
-    auto value = get_parameter<T>(name, optional, default_value);
-    if (value < lowest && lookup_parameter<T>(name).value.has_value()) {
-      bad_parameter(name, fmt::format("must be at least {}", lowest));
-    }
-    return value;
-  }
-
 private:
   template <typename T>
   struct lookup_result {

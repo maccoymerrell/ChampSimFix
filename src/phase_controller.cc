@@ -264,7 +264,10 @@ public:
     // Default to the environment's dynamic threshold; a config "deadlock_cycles" overrides. The environment
     // settles its threshold once every module is built, so the default is read when the first phase begins.
     environment_ = builder.get_parent<champsim::modules::environment_module>();
-    deadlock_cycles_ = builder.get_parameter_at_least<int>("deadlock_cycles", 1, true, unset_deadlock_cycles);
+    deadlock_cycles_ = builder.get_parameter<int>("deadlock_cycles", true, unset_deadlock_cycles);
+    if (deadlock_cycles_ != unset_deadlock_cycles && deadlock_cycles_ < 1) {
+      builder.bad_parameter("deadlock_cycles", "must be at least 1");
+    }
     health_period_ = builder.get_parameter<uint64_t>("health_period", true, 10000000ULL);
     complete_all_on_eof_ = builder.get_parameter<std::string>("eof_policy", true, std::string{"complete_all"}) != "complete_consumer";
 
