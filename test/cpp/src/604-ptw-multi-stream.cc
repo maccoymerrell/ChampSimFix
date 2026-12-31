@@ -9,7 +9,7 @@
 
 SCENARIO("One page table walker serves multiple address spaces")
 {
-  GIVEN("A PTW with PSCLs and two address spaces issuing the same virtual address")
+  GIVEN("A PTW with PSCLs and two streams issuing the same virtual address")
   {
     constexpr std::size_t levels = 5;
     MEMORY_CONTROLLER dram{champsim::modules::ModuleBuilder{"t604_dram_0", "DEFAULT_MEMORY_CONTROLLER", champsim::defaults::default_memory_controller()}};
@@ -46,7 +46,7 @@ SCENARIO("One page table walker serves multiple address spaces")
       return mock_ul.packets.at(before);
     };
 
-    WHEN("Address space 0 walks, then address space 1 walks the same virtual address")
+    WHEN("Stream 0 walks, then stream 1 walks the same virtual address")
     {
       auto first_steps_before = mock_ll.packet_count();
       auto result0 = drive(champsim::origin{0, 0});
@@ -62,16 +62,16 @@ SCENARIO("One page table walker serves multiple address spaces")
         REQUIRE(result1.return_time > 0);
       }
 
-      THEN("The second address space cannot hit the first one's cached walk steps")
+      THEN("The second stream cannot hit the first stream's cached walk steps")
       {
-        // A same-address-space repeat would hit the PSCLs and skip levels; a
-        // different address space must issue the full walk.
+        // A same-stream repeat would hit the PSCLs and skip levels; a
+        // different stream must issue the full walk.
         REQUIRE(first_steps == levels);
         REQUIRE(second_steps == levels);
       }
     }
 
-    WHEN("The same address space walks the same virtual address twice")
+    WHEN("The same stream walks the same virtual address twice")
     {
       drive(champsim::origin{0, 0});
       auto repeat_steps_before = mock_ll.packet_count();
