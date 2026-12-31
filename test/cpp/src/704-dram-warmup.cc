@@ -89,7 +89,7 @@ SCENARIO("A DRAM request in flight when a warmup phase begins is answered once")
 
       THEN("The request waits to be scheduled afresh")
       {
-        const auto& queue = uut.channels[0].RQ;
+        const auto& queue = uut.channels[0].rq();
         auto waiting = std::find_if(std::begin(queue), std::end(queue), [](const auto& entry) { return entry.has_value(); });
         REQUIRE(waiting != std::end(queue));
         REQUIRE_FALSE(waiting->value().scheduled);
