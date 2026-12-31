@@ -107,33 +107,44 @@ std::any parse_time(const json& val)
   return champsim::chrono::picoseconds{static_cast<int64_t>(std::round(value * static_cast<double>(picoseconds_per_unit)))};
 }
 
-// A time held in one unit can be read in any other, rounded to the nearest whole of the unit it is read in:
-// {"time": "1500p"} reads as 1500 picoseconds or 2 nanoseconds.
-template <typename To, typename From>
-void register_duration_conversion()
+// A time or size held in one unit can be read in any other, rounded to the nearest whole of the unit it is
+// read in: {"time": "1500p"} reads as 1500 picoseconds or 2 nanoseconds, {"bytes": "1536"} as 2 kibibytes.
+template <typename To, typename Rep, typename Period>
+To rounded_to(const std::chrono::duration<Rep, Period>& from)
 {
-  champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(To)}].push_back([](const std::any& stored) -> std::any {
-    const auto* from = std::any_cast<From>(&stored);
-    if (from == nullptr)
-      return {};
-    if (const auto to = std::chrono::duration_cast<To>(*from); std::chrono::duration_cast<From>(to) == *from)
-      return to; // a whole number of the requested unit, kept exact
-    return To{std::llround(std::chrono::duration<double, typename To::period>(*from).count())};
-  });
+  if (const auto to = std::chrono::duration_cast<To>(from); to == from)
+    return to; // a whole number of the requested unit, kept exact
+  return To{std::llround(std::chrono::duration<double, typename To::period>(from).count())};
+}
+
+template <typename To, typename Rep, typename Unit>
+To rounded_to(const champsim::data::size<Rep, Unit>& from)
+{
+  if (const To to{from}; to == from)
+    return to; // a whole number of the requested unit, kept exact
+  using per_unit = std::ratio_divide<Unit, typename To::unit>;
+  return To{std::llround(static_cast<double>(from.count()) * per_unit::num / per_unit::den)};
 }
 
 template <typename... Units>
-bool register_duration_conversions()
+bool register_unit_conversions()
 {
   auto into = [](auto to) {
-    (register_duration_conversion<decltype(to), Units>(), ...);
+    auto from = [](auto from_unit) {
+      champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(decltype(to))}].push_back([](const std::any& stored) -> std::any {
+        const auto* held = std::any_cast<decltype(from_unit)>(&stored);
+        return held != nullptr ? std::any{rounded_to<decltype(to)>(*held)} : std::any{};
+      });
+    };
+    (from(Units{}), ...);
   };
   (into(Units{}), ...);
   return true;
 }
-const bool reg_duration_conversions =
-    register_duration_conversions<champsim::chrono::picoseconds, champsim::chrono::nanoseconds, champsim::chrono::microseconds, champsim::chrono::milliseconds,
-                                  champsim::chrono::seconds>();
+const bool reg_time_conversions = register_unit_conversions<champsim::chrono::picoseconds, champsim::chrono::nanoseconds, champsim::chrono::microseconds,
+                                                            champsim::chrono::milliseconds, champsim::chrono::seconds>();
+const bool reg_size_conversions = register_unit_conversions<champsim::data::bytes, champsim::data::kibibytes, champsim::data::mebibytes,
+                                                            champsim::data::gibibytes, champsim::data::tebibytes>();
 
 // "bytes": "2Mi"  →  champsim::data::bytes (always stored as bytes base unit)
 std::any parse_bytes(const json& val)
