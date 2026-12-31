@@ -22,7 +22,6 @@ An explicit configuration file has the following top-level structure::
         "environment": "ENVIRONMENT",
         "block_size": 64,
         "page_size": 4096,
-        "num_cores": 1,
 
         "children": [
             { ... module definitions ... }
@@ -72,16 +71,18 @@ Typed Parameter Objects
 Some parameters use typed wrapper objects instead of plain values:
 
 ``{"time": "250p"}``
-    A time duration. Suffixes: ``p`` (picoseconds), ``n`` (nanoseconds), ``u`` (microseconds).
+    A time duration. Suffixes: ``p`` (picoseconds), ``n`` (nanoseconds), ``u`` (microseconds),
+    ``m`` (milliseconds), ``s`` (seconds). A number with no suffix is in picoseconds.
 
 ``{"frequency": "4G"}``
-    A frequency value. Suffixes: ``G`` (GHz), ``M`` (MHz).
+    A frequency value. Suffixes: ``K`` (kHz), ``M`` (MHz), ``G`` (GHz), ``T`` (THz).
 
 ``{"bits": "6"}``
-    A bit-width value.
+    A bit-width value. Suffixes: ``K``, ``M``, ``G`` (powers of 1000).
 
 ``{"bytes": "8"}`` or ``{"bytes": "4Ki"}``
-    A byte size. ``Ki``, ``Mi``, ``Gi`` for binary prefixes.
+    A byte size. ``Ki``, ``Mi``, ``Gi``, ``Ti`` for binary prefixes; ``K``, ``M``, ``G``, ``T``
+    for decimal ones.
 
 ``{"bandwidth": 2}``
     A bandwidth value (operations per cycle).
@@ -125,8 +126,9 @@ Passing Parameters to Submodules
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 In the explicit format, submodule parameters are **inline keys** in the child's JSON
-object.  Any key that is not one of the three reserved keys (``"name"``, ``"module"``,
-``"model"``) is treated as a parameter and forwarded to the ``ModuleBuilder``.
+object.  Any key that is not one of the reserved keys (``"name"``, ``"module"``,
+``"model"``, ``"children"``, ``"globals"``, ``"_comment"``) is treated as a parameter and
+forwarded to the ``ModuleBuilder``.
 
 For example, the following gives the prefetcher two custom parameters::
 
@@ -158,6 +160,7 @@ as ``int64_t`` works seamlessly.
 
 **Debugging parameters** — use ``--dump`` to verify that your parameters were set
 correctly.  Values read from JSON show as ``(set)``; default values show as ``(default)``.
+A value that a module takes from a ``"globals"`` scope or from the root is not printed.
 
 ----------------------------------
 Channels
@@ -175,6 +178,95 @@ Channels connect modules together. A channel definition looks like::
         "offset_bits": {"bits": "6"},
         "match_offset_bits": false
     }
+
+A channel that feeds a first-level cache (L1I, L1D, ITLB or DTLB) sets
+``"match_offset_bits": true``, as does that cache itself; every other channel and cache
+sets it to ``false``. In a cache it selects how a write that misses is handled: with
+``true`` the block is fetched from the lower level like a read, with ``false`` it is written
+without being fetched.
+
+----------------------------------
+Caches, Translation and Memory
+----------------------------------
+
+Besides the parameters listed in :ref:`Cache_model`, a cache names the channels it is
+connected to:
+
+``upper_levels``
+    List of the channels the cache takes requests from.
+
+``lower_level``
+    The channel the cache sends its misses to.
+
+``lower_translate``
+    The channel the cache sends address translation requests to. A cache that does not
+    translate leaves it out or gives ``{"null": "channel"}``.
+
+A ``page_table_walker`` (model ``DEFAULT_PTW``) takes:
+
+``clock_period``
+    Typed time or frequency.
+
+``upper_levels``, ``lower_level``
+    The channels it takes translation requests from, and the channel it reads page table
+    entries through.
+
+``vmem``
+    Reference to the ``vmem`` module.
+
+``mshr_size``
+    Number of walks in flight.
+
+``latency``
+    Delay of a step of the walk, in clock periods.
+
+``max_tag_check``, ``max_fill``
+    Typed bandwidths: the requests taken and the fills handled per cycle.
+
+``pscl_dims``
+    The paging structure caches, a list of ``[level, sets, ways]``.
+
+A ``vmem`` (model ``DEFAULT_VMEM``) takes:
+
+``dram``
+    Reference to the ``memory_controller`` module.
+
+``page_table_levels``
+    Number of levels in the page table.
+
+``page_table_page_size``
+    Typed byte size of a page of the page table.
+
+``minor_fault_penalty``
+    Typed time added to the first translation of a page.
+
+``randomization_seed``
+    Optional ``{"optional_uint64": N}``. When given, physical pages are handed out in an
+    order shuffled with this seed.
+
+A ``memory_controller`` (model ``DEFAULT_MEMORY_CONTROLLER``) takes:
+
+``mc_period``, ``dbus_period``
+    Typed times: the clock period of the controller and of the data bus.
+
+``ul_channels``
+    List of the channels the controller takes requests from.
+
+``channels``, ``ranks``, ``bankgroups``, ``banks``, ``rows``, ``columns``
+    The organisation of the memory.
+
+``channel_width``
+    Typed byte size of the data bus.
+
+``rq_size``, ``wq_size``
+    Sizes of each DRAM channel's read and write queues.
+
+``n_rp``, ``n_rcd``, ``n_cas``, ``n_ras``
+    DRAM timings, in controller clock periods.
+
+``refresh_period``, ``refreshes_per_period``
+    Typed time, a whole number of microseconds, in which every row is refreshed, and the
+    number of refreshes it is divided into.
 
 ----------------------------------
 Cores and Instruction Producers
@@ -216,6 +308,11 @@ shared id, give them a matching ``producer_group`` label::
          "trace_file": "$trace1", "producer_group": "shared"}
     ]
 
+The core reads its producers one after another, in the order they are declared: the second
+is read only once the first has reached the end of its trace. A trace producer repeats its
+trace by default and so never reaches it; give the first ``"repeat": false`` to run the two
+back to back.
+
 ----------------------------------
 Orchestration Modules
 ----------------------------------
@@ -250,7 +347,6 @@ all default modules::
         "environment": "ENVIRONMENT",
         "block_size": 64,
         "page_size": 4096,
-        "num_cores": 1,
 
         "children": [
             {
@@ -291,9 +387,11 @@ Debugging with --dump
 Use ``--dump`` to see the fully-resolved module hierarchy that ChampSim constructs from
 your config. This is useful for verifying that modules are connected correctly::
 
-    bin/champsim --config my_config.json --dump
+    bin/champsim --config my_config.json --dump -i 1000000 trace.champsimtrace.xz
 
-This prints every module, its parameters, and its connections to stdout.
+This prints every module, its parameters, and its connections to stdout. The modules are
+printed as they are built, before the simulation starts, so the command needs what a run
+needs: its traces, and ``-i`` when the configuration reads ``$simulation_instructions``.
 
 ----------------------------------
 Globals and Lexical Scoping
@@ -308,6 +406,15 @@ top-level ``"globals"`` object is equivalent for those who prefer it spelled out
         "globals": {"trace_warmup_fraction": 0.2},
         "children": [ ... ]
     }
+
+The reserved top-level keys are ``children``, ``globals``, ``environment``, ``cycle_skip``,
+``num_cores``, ``phases``, ``name``, ``module``, ``model``, ``_comment`` and
+``_description``. A global reaches every module that reads an optional parameter of that
+name and is not given one itself: a top-level ``"frequency"``, ``"deadlock_cycles"`` or
+``"repeat"`` sets the heartbeat's interval, a phase controller's threshold or every trace
+producer's ``repeat``. A phase controller's ``phases``, ``warmup_length`` and
+``simulation_length`` are the exception; they are read only from the controller's own
+declaration.
 
 A ``"globals"`` object on any module opens a *lexical scope*: its keys are visible to
 that module and everything beneath it in the tree, shadowing outer scopes, and shadowed

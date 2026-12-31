@@ -89,7 +89,8 @@ until it is due, and only then ``consume()`` it.
 
 ``champsim::modules::instruction_producer`` extends ``typed_packet_producer<ooo_model_instr>``
 with the execution-driven feedback hooks (``retire_instruction``, ``squash_instruction``,
-``branch_mispredict``). It is the registered interface a core attaches; the shipped
+``branch_mispredict``). The hooks are part of the interface, but the shipped core does not
+call them. It is the registered interface a core attaches; the shipped
 ``INSTRUCTION_PRODUCER`` model reads a trace file:
 
 * ``trace_file`` (string) — path to the trace
@@ -106,7 +107,33 @@ what the per-core traces of one captured system need; traces of unrelated clouds
 workloads run together are merged into one address space too.
 
 Producers are declared as ``children`` of their consumer and are bound to it after
-construction.
+construction. A core with several producers takes instructions from them in declaration
+order, and moves on to the next one only when the one before it has none to give, which for
+a trace is its end. A repeating trace has no end, so a producer declared after one is never
+read.
+
+A producer model of your own inherits ``instruction_producer`` (``inc/instruction_producer.h``),
+takes a ``ModuleBuilder`` in its constructor, implements ``peek``, ``consume`` and ``eof``, and
+is registered like any other module. Put its source file in ``src/``:
+
+.. code-block:: cpp
+
+    static champsim::modules::instruction_producer::register_module<my_producer> reg("MY_PRODUCER");
+
+The core relies on each instruction it is handed:
+
+* Build the instruction from a trace record (``input_instr``, in ``inc/trace_instruction.h``)
+  and the origin to stamp on it:
+  ``ooo_model_instr{champsim::origin{consumer, producer_id()}, record}``, where ``consumer`` is
+  ``consumer_->consumer_id()``.
+* ``consumer_``, the consumer the producer feeds, is null while the producer is constructed
+  and set before the first ``peek()``.
+* Set ``instr_id``. Among all the instructions fed to one core the ids must be unique and
+  increase in the order the instructions are handed over. The trace reader numbers its
+  instructions from a counter of its own, so do not put a trace producer and a producer that
+  numbers its instructions separately on the same core.
+* Set ``branch_target`` on a taken branch. The trace reader takes it from the ``ip`` of the
+  instruction that follows.
 
 Packet consumers
 ^^^^^^^^^^^^^^^^^^^^
@@ -134,7 +161,8 @@ implements the instruction-rate policy.
 Consumer ids are framework-assigned by enumerating consumers in declaration order, dense
 from 0; they are never set in a configuration. The consumer count — derived automatically
 by counting the consumers in the config — sizes per-consumer tables such as ``ship`` and
-``drrip`` replacement state.
+``drrip`` replacement state. A module reads it in its constructor with
+``builder.get_parameter<std::size_t>("num_consumers", true, 1)``.
 
 ------------------------------------------
 Phase Controllers
@@ -157,11 +185,38 @@ an ordinary module (interface ``phase_controller``, parent: the environment):
       std::optional<phase_stats> take_phase_stats();                   // what a measured phase reported
     };
 
+A controller model of your own inherits ``phase_controller`` (``inc/phase_controller.h``) and
+is registered with ``champsim::modules::phase_controller::register_module``; put its source
+file in ``src/``. Its constructor passes the environment and the governed set to the base
+class. An empty set stands for every ``module_lifecycle`` module built so far:
+
+.. code-block:: cpp
+
+    explicit my_controller(champsim::modules::ModuleBuilder builder)
+        : phase_controller(builder.get_parent<champsim::modules::environment_module>(),
+                           builder.has_parameter("governs") ? builder.get_parameter<std::vector<champsim::module_lifecycle*>>("governs")
+                                                            : std::vector<champsim::module_lifecycle*>{})
+    {
+    }
+
+``advance()`` drives the governed modules through protected members of the base class. Without
+these calls the modules are never reset and no statistics are collected:
+
+* ``begin_phase_on_modules(phase)`` when a phase begins.
+* ``finish_consumer_on_modules(phase, consumer_id)`` when a governed consumer finishes the
+  phase; it records that consumer's ``roi`` statistics.
+* ``end_phase_on_modules(phase)`` when the phase ends, before ``advance()`` returns COMPLETE.
+* ``governed_consumers()`` lists the packet consumers among the governed modules, for reading
+  ``sim_progress()`` and ``producers_eof()`` and for calling ``reset_health()`` and
+  ``check_health()``.
+
+Override ``print_phase_plan()`` to print the plan at startup.
+
 The generic shipped model is ``PHASE_CONTROLLER``. It is packet-agnostic and owns its own
 phase plan plus these generic mechanics over its governed set:
 
 * **Completion** — a consumer completes when its ``sim_progress()`` delta reaches the
-  phase length (in its own packet unit), or when one of its producers signals end-of-stream.
+  phase length (in its own packet unit), or when all of its producers are at end-of-stream.
 * **Deadlock** — ``deadlock_cycles`` consecutive zero-progress cycles abort the run. Work
   that is scheduled but retires nothing (an in-flight DRAM refresh) reports itself through
   ``operate()``'s progress, so a plain zero-progress count is sufficient.
@@ -182,6 +237,11 @@ Parameters::
 A configuration that refers to ``$simulation_instructions`` takes its simulation length from
 ``-i``, so running it without ``-i`` is an error.
 
+``deadlock_cycles`` defaults to 500, ``health_period`` to 10000000. For the controller the
+legacy format builds, ``deadlock_cycles`` is 500000 times the ratio, rounded down, of the
+fastest clock frequency to the slowest among the cores, caches, page-table walkers and memory
+controller: 1000000 for the default configuration.
+
 By default a trace producer replays (``repeat: true``): it reopens the trace at the end and
 never signals end-of-stream, so it feeds instructions until the consumer reaches the phase
 length. ``eof_policy`` matters only for a *finite* producer that does signal end-of-stream (a
@@ -190,6 +250,9 @@ for every consumer at that first signal; ``"complete_consumer"`` retires only th
 whose producer ended and lets the others run on to their own phase lengths (heterogeneous
 mixes). Any value other than the exact string ``"complete_consumer"`` is treated as
 ``"complete_all"``.
+
+The legacy format sets ``repeat`` only when ``-i`` is given; without ``-i`` each trace runs
+once, to its end.
 
 Instead of ``warmup_length``/``simulation_length``, a controller may declare an
 arbitrary phase list::
@@ -200,10 +263,17 @@ arbitrary phase list::
         {"name": "Measured",    "is_warmup": false, "length": 100000000}
     ]
 
+Each entry needs a ``length``, a whole number. ``name`` defaults to ``"Phase"``, ``is_warmup``
+to ``false`` and ``roi`` to the opposite of ``is_warmup``; any other key is an error.
+``"phases"`` cannot be given together with ``warmup_length`` or ``simulation_length``. When
+those two are used, one that is left out is 0.
+
 **Multiple controllers.** A configuration may declare any number of phase controllers.
 Each governs a set of ``module_lifecycle`` modules, named by reference in
-``"governs": [@L1D, @L2C]`` (default: all of them), so different completion and health
-policies can apply to different parts of a heterogeneous system. The governed sets must be
+``"governs": ["@cpu0", "@cpu0_L1I", "@cpu0_L1D"]``, so different completion and health
+policies can apply to different parts of a heterogeneous system. A controller with no
+``"governs"`` governs every ``module_lifecycle`` module declared before it, so it is
+declared after them. The governed sets must be
 disjoint and together cover every ``module_lifecycle`` module — so each module hears phase
 edges from exactly one controller and its statistics are attributed unambiguously — which
 the environment validates at startup. Each set must include at least one packet consumer:
@@ -255,8 +325,25 @@ change per run without editing the configuration::
 
 then ``--hb_freq 1000000``. A ``$var`` that is not given on the command line takes the value of
 the root-level configuration key of the same name (so ``"hb_freq": 1000000`` at the root is its
-default); with neither, the run stops with an error naming the variable. There is no separate
-switch for choosing listeners; declaring them is how you choose them.
+default), else the entry of that name in the root ``"globals"``; such a value may itself be a
+``$var``. With none of these, the run stops with an error naming the variable. There is no
+separate switch for choosing listeners; declaring them is how you choose them.
+
+A ``$var`` may stand for any string value in an explicit configuration, including a module's
+``"model"`` and the string inside a typed value: ``{"time": "$cp"}`` with ``--cp 200p``. The
+typed wrapper stays in the configuration; ``"clock_period": "$cp"`` is not read as a time. A
+variable named like an existing option (``$json``, ``$config``) is an error, and ``--help``
+does not list the options that variables create.
+
+Four variables are built in and create no option:
+
+* ``$traceN`` is the trace at position N on the command line, counting from 0.
+* ``$cloudsuite`` is ``true`` when ``-c`` is given and ``false`` otherwise. ``-c`` does nothing
+  in a configuration that does not read ``$cloudsuite``.
+* ``$simulation_instructions`` is the value of ``-i``. Without ``-i`` the run stops with an
+  error.
+* ``$warmup_instructions`` is the value of ``-w``. Without ``-w`` it is a fifth of ``-i``, or 0
+  when ``-i`` is not given either.
 
 The legacy configuration format has no place to declare one, so it builds a ``HEARTBEAT`` of
 its own — the classic ChampSim behaviour, where every run prints progress. Its interval comes
@@ -274,6 +361,11 @@ configuration, so a study's knobs can change without recompiling:
 
 .. code-block:: cpp
 
+    #include <cstdint>
+
+    #include "hooks.h"
+    #include "modules.h"
+
     class miss_counter : public champsim::modules::listener
     {
       uint64_t threshold_;
@@ -283,7 +375,7 @@ configuration, so a study's knobs can change without recompiling:
       explicit miss_counter(champsim::modules::ModuleBuilder builder)
         : threshold_(builder.get_parameter<uint64_t>("threshold", true, 1000)),
           sub_(champsim::hooks::progress.subscribe(
-              [this](const champsim::modules::packet_consumer& consumer, const uint64_t& progress, const uint64_t& cycles) {
+              [this](const champsim::modules::packet_consumer& /*consumer*/, const uint64_t& /*progress*/, const uint64_t& /*cycles*/) {
                 // ... observe ...
               }))
       {}
@@ -348,8 +440,8 @@ two rules:
   arrive; sleeping further would add latency. Returns greater than 1 are reserved for
   self-contained modules with no external inputs.
 
-All shipped operables implement the hook (cache, core, memory controller, page-table
-walker). Skipping is enabled by default; the root config key ``"cycle_skip": false``
+The shipped cache, memory controller and page-table walker implement the hook; the core
+does not. Skipping is enabled by default; the root config key ``"cycle_skip": false``
 disables it globally, which is the switch used to A/B-verify that skipping does not change
 results.
 
@@ -394,6 +486,10 @@ Modules opt into further orchestration roles by inheriting mixins:
   flag and then runs your ``begin_phase`` hook, much as ``_operate()`` wraps ``operate()``. A
   module reads the flag with ``is_warmup()`` and cannot set it.
 
+  ``end_phase`` is called more than once in a phase: each time a governed consumer finishes
+  the phase, and once more when the phase ends. Reset your counters in ``begin_phase``, never
+  in ``end_phase``.
+
   Write plaintext lines and JSON into the same report; whatever you write appears in that
   phase's results, keyed by your module's interface, model and name. Write nothing and your
   module simply has no statistics. ``operable`` already inherits this, so a cache or a core
@@ -410,11 +506,15 @@ Root Configuration Key Reference
 ``cycle_skip``
     Enable idle cycle skipping (default ``true``).
 ``heartbeat_frequency``
-    Interval, in each consumer's own progress unit, for the heartbeat the legacy format builds.
+    Interval, in each consumer's own progress unit, for the heartbeat the legacy format builds
+    and for an explicit ``HEARTBEAT`` that is given no ``frequency`` (default ``10000000``).
 ``hide_heartbeat``
     Omit the heartbeat the legacy format would otherwise build (what ``--hide-heartbeat`` sets).
 ``block_size``, ``page_size``
     System-wide geometry, published to all modules via the builder globals.
+``num_consumers``, ``num_producer_groups``
+    Explicit format only. Replace the number of consumers and the number of producer ids that
+    the environment counts and publishes to all modules under these names.
 
 Any other non-reserved top-level scalar is likewise published as a global; see
 :doc:`Explicit-configuration-format` for globals and lexical scoping.

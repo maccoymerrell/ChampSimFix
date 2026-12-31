@@ -88,7 +88,7 @@ Each ``O3_CPU`` instance has three submodules attached through its ``"children"`
   ``bimodal``, ``gshare``, ``perceptron``.
 * A **BTB** (``"module": "btb"``), e.g. ``basic_btb``.
 * An **instruction producer** (interface ``"instruction_producer"``), e.g. ``INSTRUCTION_PRODUCER``,
-  which supplies the core's instruction stream. A core requires exactly one.
+  which supplies the core's instruction stream. A core requires at least one.
 
 --------------------------------------
 Pipeline Stages

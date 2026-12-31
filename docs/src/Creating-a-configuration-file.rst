@@ -233,17 +233,22 @@ type (e.g. chained prefetchers), use the **array form**::
 Plain string entries (``"no"``) get no extra parameters.  Object entries must have a
 ``"model"`` key plus any desired parameters.
 
-This same pattern works for any submodule type::
+This same pattern works for any submodule type. A core's submodules go inside its
+``ooo_cpu`` entry (``my_bimodal`` is the predictor written in the
+:ref:`Tutorial <Tutorial_BranchPredictor>`)::
 
     {
         "L2C": {
             "replacement": {
-                "model": "srrip",
-                "max_rrpv": 7
+                "model": "srrip"
             }
         },
-        "branch_predictor": {
-            "model": "hashed_perceptron",
-            "num_tables": 16
-        }
+        "ooo_cpu": [
+            {
+                "branch_predictor": {
+                    "model": "my_bimodal",
+                    "index_bits": 14
+                }
+            }
+        ]
     }
