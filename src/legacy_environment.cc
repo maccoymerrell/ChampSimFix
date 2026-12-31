@@ -1093,6 +1093,7 @@ try {
     core_builder.set_owner_of_submodules(this);
     cores.push_back(module_base<core_module, environment_module>::create_instance(core_builder, this));
   }
+
   // Deadlock threshold: CT uses a hardcoded 500,000.  We scale by the ratio of
   // the slowest to fastest operable frequency so that configs with extreme
   // frequency spreads (e.g. 6 GHz CPU + 800 MHz DRAM MC) don't false-trigger.
