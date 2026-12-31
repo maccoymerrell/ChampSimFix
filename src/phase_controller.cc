@@ -344,7 +344,9 @@ public:
       if (idx < 0) {
         continue;
       }
-      if (consumer_complete_[idx]) {
+      // A consumer that completed the phase is done with it, except that under complete_all the end of
+      // its producers still ends the phase for the others.
+      if (consumer_complete_[idx] && !(complete_all_on_eof_ && consumer.get().producers_eof())) {
         continue;
       }
 
