@@ -686,6 +686,10 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
       auto same_space = std::find_if(std::rbegin(fwd_it->second), std::rend(fwd_it->second),
                                      [asid = instr.origin.asid()](const auto* store) { return store->origin.asid() == asid; });
       if (same_space != std::rend(fwd_it->second)) {
+        // An instruction may store to one address more than once; the first of those stores forwards.
+        for (auto earlier = std::next(same_space); earlier != std::rend(fwd_it->second) && (*earlier)->instr_id == (*same_space)->instr_id; ++earlier) {
+          same_space = earlier;
+        }
         sq_it = *same_space;
       }
     }
