@@ -19,8 +19,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "address.h"
@@ -31,56 +31,72 @@ namespace champsim
 /**
  * A buddy allocator for physical memory, in which the address of a page does not depend on small changes in the order of the page faults.
  *
- * A block can have any power-of-two size of at least one page, and is aligned to its size. There is a list of free blocks for each size, and a page always
- * comes from the list of its own size. Only free blocks are stored, so the size of this structure does not depend on the size of the memory.
+ * A block can have any power-of-two size of at least one page, and is aligned to its size. There is a table of free blocks for each size. Only free blocks are
+ * stored, so the size of this structure does not depend on the size of the memory.
  *
- * Each list is divided into queues. A page always uses the same queue, and takes the block whose hash matches it best. Other pages only change this if they
- * take the same block.
+ * Each table is divided into slots, and a page always uses the same slot. Among the first few blocks in the slot, it uses the one that matches it best, which
+ * is most often the same one even if there are other pages. If there are not enough blocks to choose from, blocks from the table of the next larger size are
+ * split. The two halves of a block are buddies, and are put into two neighboring slots. The larger block is found in the same way: two neighboring slots always
+ * use the same slots of the next table.
  *
- * If the queue is empty, a larger block is broken down: the smallest one that has a block for every queue, or the smallest one if there is none. If there is no
- * larger block, the next queue is used. If all queues are empty, pairs of smaller blocks are merged.
+ * A block that is freed goes to the end of its slot, which only depends on its number. Before a larger block is split, smaller blocks are merged if all of the
+ * parts are free, and none of them is one that a page can choose at the moment.
+ *
+ * The seed decides which address a number stands for, so it can move blocks of every size. The largest block of the memory is used first. Without a seed, the
+ * numbers are in the order of the addresses.
  */
 class buddy_allocator
 {
-  struct free_list {
-    std::map<uint64_t, std::vector<page_number>> queues{}; // only those that are not empty. The blocks in a queue are sorted by address.
-    uint64_t num_refills = 0;
+  struct table {
+    std::vector<std::vector<uint64_t>> slots; // the numbers of the free blocks. The halves of block n are the blocks 2n and 2n + 1.
+    std::vector<std::size_t> num_splits;      // for each pair of slots, how many larger blocks were split for it
+    std::size_t num_choices;                  // how many blocks of a slot a request can choose from
   };
 
-  std::optional<uint64_t> seed;
-  std::size_t num_queues;
-  std::size_t num_free;
-  std::vector<free_list> free_blocks{}; // the blocks in list n are 2^n pages
+  using iterator = std::vector<uint64_t>::const_iterator;
 
-  enum class use : uint64_t { BLOCK, PAGE, REFILL };
+  uint64_t seed;
+  std::size_t num_free = 0;
+  std::vector<table> tables{};                                  // the blocks in table n are 2^n pages
+  std::vector<std::pair<page_number, std::size_t>> remainder{}; // free blocks that are only used if there are no others
+
   template <typename... Values>
-  [[nodiscard]] uint64_t hash_of(use kind, Values... values) const;
-  [[nodiscard]] uint64_t queue_of(page_number block, std::size_t order) const;
-
-  void insert(page_number block, std::size_t order);
-  bool remove(page_number block, std::size_t order);
-  page_number take(std::size_t order, uint64_t user_hash);
-  bool split_larger_block(std::size_t order);
-  void merge_smaller_blocks(std::size_t order);
+  [[nodiscard]] uint64_t hash_of(Values... values) const;
+  [[nodiscard]] bool is_swapped(uint64_t block, std::size_t order) const;
+  [[nodiscard]] uint64_t number_of(page_number page, std::size_t order) const;
+  [[nodiscard]] page_number page_of(uint64_t block, std::size_t order) const;
+  [[nodiscard]] uint64_t next_split(std::size_t slot, std::size_t order) const;
+  [[nodiscard]] bool can_split_for(std::size_t slot, std::size_t order) const;
+  bool split_for(std::size_t& slot, std::size_t order);
+  std::optional<uint64_t> take(std::size_t slot, uint64_t request, std::size_t order);
+  void insert(uint64_t block, std::size_t order);
+  void insert_remainder();
+  bool remove(uint64_t block, std::size_t order);
+  [[nodiscard]] iterator end_of_choices(std::size_t slot, std::size_t order) const;
+  [[nodiscard]] bool is_free(uint64_t block, std::size_t order, bool keep_choices) const;
+  void remove_parts(uint64_t block, std::size_t order);
+  bool merge_for(std::size_t slot, std::size_t order, bool keep_choices);
 
 public:
   /**
-   * The page that uses a block. With the same seed, it always has the same hash.
+   * The page that uses a block. With the same seed, it always uses the same slot, and prefers the same blocks.
    */
   struct owner {
     uint32_t address_space;
-    std::size_t level;       // of a page table page, or 0 for a page of the program
-    page_number first_vpage; // that is in the page, or that is translated by the page table page
+    std::size_t level; // of a page table page, or 0 for a page of the program
+    uint64_t index;    // of the page, among the pages of this size and level
   };
 
   /**
    * :param begin: The first page of the memory.
    * :param end: The page after the last one.
-   * :param seed: Decides where the pages are. Without a seed, the free block with the lowest address is used.
-   * :param num_queues: The number of queues for each size. This must be a power of two. With more queues, the addresses are more stable, but more large blocks
-   * are broken down.
+   * :param seed: Decides where the pages are. Without a seed, or with zero, consecutive pages use consecutive slots, and get ascending addresses.
+   * :param page_sizes: The sizes of the pages that are going to be allocated. Other sizes work too, but the addresses of these are the stable ones.
+   * :param num_slots: The number of slots for the smallest size. Each larger size has half as many. This must be a power of two.
+   * :param min_slots: The lowest number of slots for each of the page sizes other than the smallest. This must be a power of two.
    */
-  buddy_allocator(page_number begin, page_number end, std::optional<uint64_t> seed, std::size_t num_queues = 2048);
+  buddy_allocator(page_number begin, page_number end, std::optional<uint64_t> seed, const std::vector<data::bytes>& page_sizes, std::size_t num_slots = 512,
+                  std::size_t min_slots = 256);
 
   /**
    * Allocate a block.
@@ -92,7 +108,7 @@ public:
   std::optional<page_number> allocate(data::bytes size, owner page);
 
   /**
-   * Free a block. It is merged with its buddy, the other half of the larger block, if that is free.
+   * Free a block.
    */
   void release(page_number block, data::bytes size);
 

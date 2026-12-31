@@ -18,22 +18,13 @@
 
 #include <algorithm>
 #include <iterator>
+#include <numeric>
 #include <stdexcept>
 
 #include "util/bits.h"
 
 namespace
 {
-constexpr auto pages_in(std::size_t order) { return champsim::page_number::difference_type{1} << order; }
-
-bool is_aligned(champsim::page_number block, std::size_t order) { return block.slice_lower(champsim::data::bits{order}).to<uint64_t>() == 0; }
-
-// The other half of the block of the next larger size
-champsim::page_number buddy_of(champsim::page_number block, std::size_t order)
-{
-  return is_aligned(block, order + 1) ? block + pages_in(order) : block - pages_in(order);
-}
-
 std::size_t order_of(champsim::data::bytes size)
 {
   if (size < champsim::data::bytes{PAGE_SIZE} || !champsim::is_power_of_2(size.count())) {
@@ -52,168 +43,266 @@ constexpr uint64_t hash(uint64_t value)
 }
 } // namespace
 
-champsim::buddy_allocator::buddy_allocator(page_number begin, page_number end, std::optional<uint64_t> seed_, std::size_t num_queues_)
-    : seed(seed_), num_queues(seed_.has_value() ? num_queues_ : 1), num_free(begin < end ? uoffset(begin, end) : 0)
+champsim::buddy_allocator::buddy_allocator(page_number begin, page_number end, std::optional<uint64_t> seed_, const std::vector<data::bytes>& page_sizes,
+                                           std::size_t num_slots, std::size_t min_slots)
+    : seed(seed_.value_or(0))
 {
-  if (!is_power_of_2(num_queues_)) {
-    throw std::invalid_argument{"The number of queues must be a power of two"};
+  if (!is_power_of_2(num_slots) || !is_power_of_2(min_slots)) {
+    throw std::invalid_argument{"The number of slots must be a power of two"};
+  }
+
+  auto first = begin.to<uint64_t>();
+  const auto last = std::max(first, end.to<uint64_t>());
+  tables.resize(lg2(std::max<uint64_t>(last, 1)) + 1);
+  for (std::size_t order = 0; order < std::size(tables); ++order) {
+    const bool has_pages = std::any_of(std::begin(page_sizes), std::end(page_sizes), [order](auto size) { return order_of(size) == order; });
+    tables[order].slots.resize(order == 0 ? num_slots : std::max<std::size_t>(std::size(tables[order - 1].slots) / 2, has_pages ? min_slots : 1));
+    tables[order].num_splits.resize(std::size(tables[order].slots));
+    tables[order].num_choices = !has_pages ? 1 : (order == 0 ? 16 : 4);
   }
 
   // Cover the memory with the largest aligned blocks that fit
-  while (begin < end) {
-    std::size_t order = lg2(uoffset(begin, end));
-    while (!is_aligned(begin, order)) {
+  while (first < last) {
+    std::size_t order = lg2(last - first);
+    while (first % (1ull << order) != 0) {
       --order;
     }
-    if (order >= std::size(free_blocks)) {
-      free_blocks.resize(order + 1);
-    }
-    insert(begin, order);
-    begin += pages_in(order);
+    remainder.emplace_back(page_number{first}, order);
+    first += 1ull << order;
+  }
+
+  // The first pages of the memory are often missing, so there are smaller blocks next to them. If these were used first, the pages would be there with each
+  // seed.
+  if (seed != 0 && !std::empty(remainder)) {
+    const auto largest = std::max_element(std::begin(remainder), std::end(remainder), [](const auto& x, const auto& y) { return x.second < y.second; });
+    insert(number_of(largest->first, largest->second), largest->second);
+    remainder.erase(largest);
+  } else {
+    insert_remainder();
   }
 }
 
 template <typename... Values>
-uint64_t champsim::buddy_allocator::hash_of(use kind, Values... values) const
+uint64_t champsim::buddy_allocator::hash_of(Values... values) const
 {
-  if (!seed.has_value()) {
-    return 0;
-  }
-  auto result = hash(hash(*seed) + static_cast<uint64_t>(kind));
+  auto result = hash(seed);
   ((result = hash(result ^ uint64_t{values})), ...);
   return result;
 }
 
-// Neighboring blocks are in different queues, and the queues of a block and its buddy only differ in the last bit
-uint64_t champsim::buddy_allocator::queue_of(page_number block, std::size_t order) const
+// Whether the upper half of this block comes first
+bool champsim::buddy_allocator::is_swapped(uint64_t block, std::size_t order) const { return seed != 0 && hash_of(order, block) % 2 == 1; }
+
+// Both of these begin with the largest block, and go down to the half, the quarter, and so on, that contains the page
+uint64_t champsim::buddy_allocator::number_of(page_number page, std::size_t order) const
 {
-  const auto index = block.to<uint64_t>() >> order;
-  return (index ^ hash_of(use::BLOCK, index / num_queues)) % num_queues;
+  auto result = page.to<uint64_t>() >> (std::size(tables) - 1);
+  for (auto i = std::size(tables) - 1; i > order; --i) {
+    const bool is_upper = (page.to<uint64_t>() >> (i - 1)) % 2 == 1;
+    result = 2 * result + (is_upper != is_swapped(result, i) ? 1 : 0);
+  }
+  return result;
 }
 
-void champsim::buddy_allocator::insert(page_number block, std::size_t order)
+champsim::page_number champsim::buddy_allocator::page_of(uint64_t block, std::size_t order) const
 {
-  auto& queue = free_blocks[order].queues[queue_of(block, order)];
-  queue.insert(std::upper_bound(std::begin(queue), std::end(queue), block), block);
+  auto result = block >> (std::size(tables) - 1 - order);
+  for (auto i = std::size(tables) - 1; i > order; --i) {
+    const bool is_second = (block >> (i - 1 - order)) % 2 == 1;
+    result = 2 * result + (is_second != is_swapped(block >> (i - order), i) ? 1 : 0);
+  }
+  return page_number{result << order};
 }
 
-// Remove this block if it is free
-bool champsim::buddy_allocator::remove(page_number block, std::size_t order)
+// The next larger block that is split for this slot. The slots of the larger blocks are used in turn if there are more of them than pairs of slots.
+uint64_t champsim::buddy_allocator::next_split(std::size_t slot, std::size_t order) const
 {
-  auto& queues = free_blocks[order].queues;
-  const auto found = queues.find(queue_of(block, order));
-  if (found == std::end(queues)) {
+  const auto num_pairs = std::max<std::size_t>(std::size(tables[order].slots) / 2, 1);
+  return slot / 2 + num_pairs * tables[order].num_splits[slot / 2];
+}
+
+bool champsim::buddy_allocator::can_split_for(std::size_t slot, std::size_t order) const
+{
+  while (order + 1 < std::size(tables)) {
+    slot = next_split(slot, order) % std::size(tables[order + 1].slots);
+    ++order;
+    if (!std::empty(tables[order].slots[slot])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Split a larger block. If the memory is almost full, its halves can be in other slots.
+bool champsim::buddy_allocator::split_for(std::size_t& slot, std::size_t order)
+{
+  if (order + 1 == std::size(tables)) {
     return false;
   }
-  auto& queue = found->second;
-  const auto it = std::lower_bound(std::begin(queue), std::end(queue), block);
-  if (it == std::end(queue) || *it != block) {
+  const auto index = next_split(slot, order);
+  const auto num_larger = std::size(tables[order + 1].slots);
+  const auto larger_block = take(index % num_larger, seed != 0 ? hash_of(order + 1, index) : index / num_larger, order + 1);
+  if (!larger_block.has_value()) {
     return false;
   }
-  queue.erase(it);
-  if (std::empty(queue)) {
-    queues.erase(found);
-  }
+  ++tables[order].num_splits[slot / 2];
+  insert(*larger_block * 2, order);
+  insert(*larger_block * 2 + 1, order);
+  slot = (*larger_block * 2 + slot % 2) % std::size(tables[order].slots);
   return true;
 }
 
-// Remove the block that matches this hash best. If the queue is empty, the next one is used.
-champsim::page_number champsim::buddy_allocator::take(std::size_t order, uint64_t user_hash)
+// Remove the block that matches the request best from the choices in this slot. Without a seed, this is the one with the next address.
+std::optional<uint64_t> champsim::buddy_allocator::take(std::size_t slot, uint64_t request, std::size_t order)
 {
-  const auto& queues = free_blocks[order].queues;
-  auto found = queues.lower_bound(user_hash % num_queues);
-  if (found == std::end(queues)) {
-    found = std::begin(queues);
+  auto& [slots, num_splits, num_choices] = tables[order];
+  while (std::size(slots[slot]) < num_choices && can_split_for(slot, order)) {
+    split_for(slot, order);
   }
-  const auto& queue = found->second;
-  auto block = queue.front(); // without a seed, the lowest address
-  if (seed.has_value()) {
-    const auto match = [user_hash](page_number x) {
-      return hash(user_hash ^ x.to<uint64_t>());
+
+  if (std::empty(slots[slot])) { // The memory is almost full. Use the next slot that is not empty.
+    const auto has_block = [](const auto& x) {
+      return !std::empty(x);
     };
-    block = *std::min_element(std::begin(queue), std::end(queue), [match](auto x, auto y) { return match(x) < match(y); });
+    const auto start = std::next(std::begin(slots), static_cast<std::ptrdiff_t>(slot));
+    auto found = std::find_if(start, std::end(slots), has_block);
+    if (found == std::end(slots)) {
+      found = std::find_if(std::begin(slots), start, has_block);
+    }
+    slot = static_cast<std::size_t>(std::distance(std::begin(slots), found));
+    if (std::empty(slots[slot]) && !split_for(slot, order)) {
+      return std::nullopt;
+    }
   }
-  remove(block, order);
+
+  const auto difference = [this, request, num_slots = std::size(slots)](uint64_t block) {
+    return seed != 0 ? hash(request ^ hash(block)) : request ^ (block / num_slots);
+  };
+  const auto best =
+      std::min_element(std::cbegin(slots[slot]), end_of_choices(slot, order), [difference](auto x, auto y) { return difference(x) < difference(y); });
+  const auto block = *best;
+  slots[slot].erase(best);
+  num_free -= 1ull << order;
   return block;
 }
 
-// Break a larger block down into blocks of this order
-bool champsim::buddy_allocator::split_larger_block(std::size_t order)
+void champsim::buddy_allocator::insert(uint64_t block, std::size_t order)
 {
-  const auto find_larger = [this](std::size_t n) {
-    while (n < std::size(free_blocks) && std::empty(free_blocks[n].queues)) {
-      ++n;
-    }
-    return n;
-  };
-  auto n = find_larger(std::max(order + 1, order + lg2(num_queues))); // has a block for every queue
-  if (n >= std::size(free_blocks)) {
-    n = find_larger(order + 1);
+  tables[order].slots[block % std::size(tables[order].slots)].push_back(block);
+  num_free += 1ull << order;
+}
+
+void champsim::buddy_allocator::insert_remainder()
+{
+  for (const auto& [page, order] : remainder) {
+    insert(number_of(page, order), order);
   }
-  if (n >= std::size(free_blocks)) {
+  remainder.clear();
+}
+
+// Remove this block if it is free
+bool champsim::buddy_allocator::remove(uint64_t block, std::size_t order)
+{
+  auto& slot = tables[order].slots[block % std::size(tables[order].slots)];
+  const auto found = std::find(std::begin(slot), std::end(slot), block);
+  if (found == std::end(slot)) {
     return false;
   }
-
-  const auto refill_hash = hash_of(use::REFILL, uint64_t{order}, ++free_blocks[order].num_refills);
-  auto block = take(n, refill_hash);
-  for (; n > order + 1 && (1ull << (n - order)) > num_queues; --n) { // only use one half if there are more blocks in it than queues
-    const auto upper_half = block + pages_in(n - 1);
-    const bool use_upper_half = (refill_hash >> n) % 2 == 1;
-    insert(use_upper_half ? block : upper_half, n - 1);
-    block = use_upper_half ? upper_half : block;
-  }
-  for (const auto end = block + pages_in(n); block < end; block += pages_in(order)) {
-    insert(block, order);
-  }
+  slot.erase(found);
+  num_free -= 1ull << order;
   return true;
 }
 
-// Merge pairs of smaller blocks until they have this order
-void champsim::buddy_allocator::merge_smaller_blocks(std::size_t order)
+champsim::buddy_allocator::iterator champsim::buddy_allocator::end_of_choices(std::size_t slot, std::size_t order) const
 {
-  for (std::size_t n = 0; n < order; ++n) {
-    std::vector<page_number> lower_halves{};
-    for (const auto& [index, queue] : free_blocks[n].queues) {
-      std::copy_if(std::begin(queue), std::end(queue), std::back_inserter(lower_halves), [n](auto block) { return is_aligned(block, n + 1); });
-    }
-    for (auto block : lower_halves) {
-      if (remove(buddy_of(block, n), n)) {
-        remove(block, n);
-        insert(block, n + 1);
-      }
+  const auto& [slots, num_splits, num_choices] = tables[order];
+  return std::next(std::begin(slots[slot]), static_cast<std::ptrdiff_t>(std::min(std::size(slots[slot]), num_choices)));
+}
+
+// Whether this block, or each of its parts, is free. If the choices are kept, these do not count.
+bool champsim::buddy_allocator::is_free(uint64_t block, std::size_t order, bool keep_choices) const
+{
+  const auto index = block % std::size(tables[order].slots);
+  const auto& slot = tables[order].slots[index];
+  const auto first = keep_choices ? end_of_choices(index, order) : std::begin(slot);
+  return std::find(first, std::end(slot), block) != std::end(slot)
+         || (order > 0 && is_free(2 * block, order - 1, keep_choices) && is_free(2 * block + 1, order - 1, keep_choices));
+}
+
+// Remove this block, or each of its parts
+void champsim::buddy_allocator::remove_parts(uint64_t block, std::size_t order)
+{
+  if (!remove(block, order)) {
+    remove_parts(2 * block, order - 1);
+    remove_parts(2 * block + 1, order - 1);
+  }
+}
+
+// Merge smaller blocks into one for this slot
+bool champsim::buddy_allocator::merge_for(std::size_t slot, std::size_t order, bool keep_choices)
+{
+  for (std::size_t i = order; i > 0; --i) {
+    const auto num_parts = 1ull << (order - i + 1);
+    const auto part_slot = slot * num_parts % std::size(tables[i - 1].slots);
+    const auto& first_parts = tables[i - 1].slots[part_slot];
+    const auto first = keep_choices ? end_of_choices(part_slot, i - 1) : std::begin(first_parts);
+    const auto found = std::find_if(first, std::end(first_parts), [this, slot, order, num_parts, keep_choices](auto x) {
+      return x % num_parts == 0 && x / num_parts % std::size(tables[order].slots) == slot && is_free(x / num_parts, order, keep_choices);
+    });
+    if (found != std::end(first_parts)) {
+      const auto block = *found / num_parts;
+      remove_parts(block, order);
+      insert(block, order);
+      return true;
     }
   }
+  return false;
 }
 
 std::optional<champsim::page_number> champsim::buddy_allocator::allocate(data::bytes size, owner page)
 {
   const auto order = order_of(size);
-  if (order >= std::size(free_blocks)) {
+  if (order >= std::size(tables)) {
     return std::nullopt;
   }
-  const auto& queues = free_blocks[order].queues;
-  const auto page_hash = hash_of(use::PAGE, page.address_space, page.level, page.first_vpage.to<uint64_t>());
-  while (queues.count(page_hash % num_queues) == 0 && split_larger_block(order)) {
+
+  // Neighboring pages use different slots. The page prefers the blocks that are similar to the request.
+  const auto num_slots = std::size(tables[order].slots);
+  auto slot = page.index % num_slots;
+  auto request = page.index / num_slots;
+  if (seed != 0) {
+    request = hash_of(order, page.address_space, page.level, page.index);
+    slot = (slot ^ hash_of(order, page.address_space, page.level, page.index / num_slots)) % num_slots;
+    for (std::size_t i = 0; i < 3; ++i) { // Each step maps every slot to a different one
+      slot = (slot * (hash_of(order, i) | 1) + (hash_of(order, i) >> 32)) % num_slots;
+      slot ^= slot >> (lg2(num_slots) / 2 + 1);
+    }
   }
-  if (std::empty(queues)) {
-    merge_smaller_blocks(order);
+
+  while (std::size(tables[order].slots[slot]) < tables[order].num_choices && merge_for(slot, order, true)) {
   }
-  if (std::empty(queues)) {
+  if (!can_split_for(slot, order)) {
+    insert_remainder();
+  }
+  auto block = take(slot, request, order);
+  for (std::size_t i = 0; i < num_slots && !block.has_value(); ++i) { // The memory is almost full
+    if (merge_for(i, order, false)) {
+      block = take(i, request, order);
+    }
+  }
+  if (!block.has_value()) {
     return std::nullopt;
   }
-  num_free -= 1ull << order;
-  return take(order, page_hash);
+  return page_of(*block, order);
 }
 
-void champsim::buddy_allocator::release(page_number block, data::bytes size)
+void champsim::buddy_allocator::release(page_number page, data::bytes size)
 {
-  auto order = order_of(size);
-  num_free += 1ull << order;
-  while (order + 1 < std::size(free_blocks) && remove(buddy_of(block, order), order)) {
-    block = std::min(block, buddy_of(block, order));
-    ++order;
-  }
-  insert(block, order);
+  const auto order = order_of(size);
+  insert(number_of(page, order), order);
 }
 
-std::size_t champsim::buddy_allocator::available_pages() const { return num_free; }
+std::size_t champsim::buddy_allocator::available_pages() const
+{
+  return std::accumulate(std::begin(remainder), std::end(remainder), num_free, [](auto sum, const auto& x) { return sum + (1ull << x.second); });
+}
