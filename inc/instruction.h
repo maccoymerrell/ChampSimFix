@@ -196,8 +196,16 @@ private:
 
 public:
   ooo_model_instr(champsim::origin local_origin, input_instr instr) : ooo_model_instr(instr, local_origin) {}
-  // Cloudsuite traces carry their own address-space id: the record's asid
-  // overrides the producer id while the consumer identity is kept.
+  // A cloudsuite record names its own address space, which replaces the producer id; the consumer
+  // identity is kept. The two asid bytes are SPARC address space identifiers (ASIs), not process
+  // ids: asid[0] is the ASI of the instruction fetch (0x80 primary context, 0x04 nucleus, i.e. trap
+  // handlers) and asid[1] that of the data access (0 when the instruction has none). asid[0] is the
+  // key because every instruction has one and it puts over 98% of data accesses in the context
+  // their own ASI names; asid[1] mostly restates it in other forms (little-endian, block copy,
+  // as-if-user) and would split one address space into several.
+  // The values are constants of the architecture, the same in every trace. Cores whose traces are
+  // captures of one system therefore share memory, as they did when captured; traces of unrelated
+  // workloads run together are merged into one address space as well.
   ooo_model_instr(champsim::origin local_origin, cloudsuite_instr instr) : ooo_model_instr(instr, local_origin.with_producer(instr.asid[0])) {}
 
   [[nodiscard]] std::size_t num_mem_ops() const { return std::size(destination_memory) + std::size(source_memory); }
