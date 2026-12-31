@@ -17,6 +17,7 @@
 #include <typeindex>
 #include <utility>
 #include <vector>
+#include <fmt/chrono.h>
 #include <fmt/core.h>
 
 #include "access_type.h"
@@ -131,10 +132,16 @@ bool register_unit_conversions()
 {
   auto into = [](auto to) {
     auto from = [](auto from_unit) {
-      champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(decltype(to))}].push_back([](const std::any& stored) -> std::any {
-        const auto* held = std::any_cast<decltype(from_unit)>(&stored);
-        return held != nullptr ? std::any{rounded_to<decltype(to)>(*held)} : std::any{};
-      });
+      champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(decltype(to))}].push_back(
+          [](const std::any& stored, std::string& note) -> std::any {
+            const auto* held = std::any_cast<decltype(from_unit)>(&stored);
+            if (held == nullptr)
+              return {};
+            const auto read = rounded_to<decltype(to)>(*held);
+            if (!(read == *held))
+              note = fmt::format("{} is read as {}, the nearest whole of the unit the module reads", *held, read);
+            return read;
+          });
     };
     (from(Units{}), ...);
   };
