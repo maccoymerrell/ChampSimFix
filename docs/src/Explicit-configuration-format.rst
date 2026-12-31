@@ -267,7 +267,7 @@ A ``memory_controller`` (model ``DEFAULT_MEMORY_CONTROLLER``) takes:
     DRAM timings, in controller clock periods.
 
 ``refresh_period``, ``refreshes_per_period``
-    Typed time, a whole number of microseconds, in which every row is refreshed, and the
+    Typed time, read in microseconds, in which every row is refreshed, and the
     number of refreshes it is divided into.
 
 ----------------------------------
