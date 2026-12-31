@@ -627,3 +627,14 @@ SCENARIO("The legacy environment scales its deadlock threshold by the spread of 
     }
   }
 }
+
+SCENARIO("A legacy size may have spaces between its number and its unit") {
+  GIVEN("A config with page_size='8 kB' and block_size='128 B'") {
+    auto* env = make_env({{"page_size", "8 kB"}, {"block_size", "128 B"}});
+
+    THEN("The sizes are read as without the spaces") {
+      REQUIRE(env->get_page_size() == 8192);
+      REQUIRE(env->get_block_size() == 128);
+    }
+  }
+}

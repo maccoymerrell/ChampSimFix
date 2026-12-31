@@ -35,11 +35,13 @@ namespace
 // Helper: convert frequency in MHz to clock period in picoseconds
 int64_t freq_to_period(double freq_mhz) { return static_cast<int64_t>(1000000.0 / freq_mhz); }
 
-// Helper: the whole of a string as an integer, times a unit. Throws if the string is not an integer or the product overflows.
+// Helper: the whole of a string as an integer, times a unit. Spaces may follow the integer ("2 MB").
+// Throws if the string is not an integer or the product overflows.
 int64_t scaled_integer(const std::string& text, int64_t unit)
 {
   std::size_t parsed = 0;
   auto number = std::stoll(text, &parsed);
+  parsed = std::min(text.find_first_not_of(' ', parsed), text.size());
   if (parsed != text.size() || number > std::numeric_limits<int64_t>::max() / unit || number < std::numeric_limits<int64_t>::min() / unit)
     throw std::out_of_range{text};
   return number * unit;
