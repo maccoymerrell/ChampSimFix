@@ -330,11 +330,8 @@ change per run without editing the configuration::
 
     {"name": "heartbeat", "module": "listener", "model": "HEARTBEAT", "frequency": "$hb_freq"}
 
-then ``--hb_freq 1000000``. A ``$var`` that is not given on the command line takes the value of
-the root-level configuration key of the same name (so ``"hb_freq": 1000000`` at the root is its
-default), else the entry of that name in the root ``"globals"``; such a value may itself be a
-``$var``. With none of these, the run stops with an error naming the variable. There is no
-separate switch for choosing listeners; declaring them is how you choose them.
+then ``--hb_freq 1000000``. There is no separate switch for choosing listeners; declaring them
+is how you choose them.
 
 A ``$var`` may stand for any string value in an explicit configuration, including a module's
 ``"model"``, a phase's ``"length"`` and the string inside a typed value: ``{"time": "$cp"}`` with ``--cp 200p``. The
