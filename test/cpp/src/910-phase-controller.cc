@@ -298,3 +298,190 @@ TEST_CASE("Phase controller resets state between phases")
   REQUIRE(s == champsim::modules::phase_controller::status::COMPLETE);
   REQUIRE(pc->advance(0) == champsim::modules::phase_controller::status::DONE);
 }
+
+namespace
+{
+// An environment with the given mock cores, named apart from every other test's
+struct fixture_910 {
+  mock_environment* env = nullptr;
+  std::vector<mock_core*> cores;
+
+  fixture_910(const std::string& tag, uint8_t num_cores)
+  {
+    auto env_builder = champsim::modules::ModuleBuilder("test_env_" + tag, "MOCK_ENV_910");
+    env = dynamic_cast<mock_environment*>(
+        champsim::modules::environment_module::create_instance(env_builder, static_cast<champsim::modules::environment_module*>(nullptr)));
+    for (uint8_t i = 0; i < num_cores; ++i) {
+      auto core_builder = champsim::modules::ModuleBuilder("core_" + tag + std::to_string(i), "MOCK_CORE_910").add_parameter("cpu_num", i);
+      cores.push_back(dynamic_cast<mock_core*>(champsim::modules::core_module::create_instance(core_builder, env)));
+    }
+    env->cores_ = cores;
+  }
+
+  champsim::modules::phase_controller* controller(champsim::modules::ModuleBuilder builder)
+  {
+    return champsim::modules::phase_controller::create_instance(builder, static_cast<champsim::modules::environment_module*>(env));
+  }
+};
+
+using status_910 = champsim::modules::phase_controller::status;
+} // namespace
+
+TEST_CASE("Under complete_all, the end of a finished consumer's producers still ends the phase for the others")
+{
+  fixture_910 fixture{"eof_done", 2};
+  auto* pc = fixture.controller(
+      champsim::modules::ModuleBuilder("pc_eof_done", "PHASE_CONTROLLER").add_parameter("deadlock_cycles", 1000).add_parameter("phases", one_phase("Test", false, 100)));
+  pc->advance(0);
+
+  // Core 0 completes the phase on length; core 1 is still short of it
+  fixture.cores[0]->instr_count = 100;
+  REQUIRE(pc->advance(1) == status_910::CONTINUE);
+  REQUIRE(pc->newly_completed_consumers() == std::vector<unsigned>{0});
+  REQUIRE(pc->advance(1) == status_910::CONTINUE);
+
+  // Core 0's producers then run dry: the phase ends for core 1 as well
+  fixture.cores[0]->producers_eof_ = true;
+  REQUIRE(pc->advance(1) == status_910::COMPLETE);
+  REQUIRE(pc->newly_completed_consumers() == std::vector<unsigned>{1});
+  REQUIRE(pc->advance(0) == status_910::DONE);
+}
+
+TEST_CASE("Under complete_consumer, the end of a finished consumer's producers ends nothing more")
+{
+  fixture_910 fixture{"eof_done_own", 2};
+  auto* pc = fixture.controller(champsim::modules::ModuleBuilder("pc_eof_done_own", "PHASE_CONTROLLER")
+                                    .add_parameter("deadlock_cycles", 1000)
+                                    .add_parameter("eof_policy", std::string{"complete_consumer"})
+                                    .add_parameter("phases", one_phase("Test", false, 100)));
+  pc->advance(0);
+
+  fixture.cores[0]->instr_count = 100;
+  REQUIRE(pc->advance(1) == status_910::CONTINUE);
+  fixture.cores[0]->producers_eof_ = true;
+  REQUIRE(pc->advance(1) == status_910::CONTINUE);
+  REQUIRE(pc->newly_completed_consumers().empty());
+}
+
+TEST_CASE("A phase controller without a deadlock threshold takes the environment's when its first phase begins")
+{
+  fixture_910 fixture{"dl_env", 1};
+  auto* pc = fixture.controller(champsim::modules::ModuleBuilder("pc_dl_env", "PHASE_CONTROLLER").add_parameter("phases", one_phase("Test", false, 1000)));
+
+  // The environment settles its threshold after the controller is built
+  fixture.env->deadlock_cycles_ = 3;
+  pc->advance(0);
+  // A later change is not picked up: the threshold was read as the first phase began
+  fixture.env->deadlock_cycles_ = 1;
+
+  REQUIRE(pc->advance(0) == status_910::CONTINUE);
+  REQUIRE(pc->advance(0) == status_910::CONTINUE);
+  REQUIRE(pc->advance(0) == status_910::ABORT);
+}
+
+TEST_CASE("A configured deadlock threshold wins over the environment's")
+{
+  fixture_910 fixture{"dl_cfg", 1};
+  fixture.env->deadlock_cycles_ = 2;
+  auto* pc = fixture.controller(
+      champsim::modules::ModuleBuilder("pc_dl_cfg", "PHASE_CONTROLLER").add_parameter("deadlock_cycles", 4).add_parameter("phases", one_phase("Test", false, 1000)));
+  pc->advance(0);
+
+  for (int i = 0; i < 3; ++i) {
+    REQUIRE(pc->advance(0) == status_910::CONTINUE);
+  }
+  REQUIRE(pc->advance(0) == status_910::ABORT);
+}
+
+TEST_CASE("A deadlock threshold given through an enclosing scope is a configured one")
+{
+  fixture_910 fixture{"dl_scope", 1};
+  fixture.env->deadlock_cycles_ = 100;
+  champsim::modules::ModuleBuilder::globals().add_parameter("deadlock_cycles", 2);
+  auto* pc = fixture.controller(champsim::modules::ModuleBuilder("pc_dl_scope", "PHASE_CONTROLLER").add_parameter("phases", one_phase("Test", false, 1000)));
+  pc->advance(0);
+
+  REQUIRE(pc->advance(0) == status_910::CONTINUE);
+  REQUIRE(pc->advance(0) == status_910::ABORT);
+}
+
+TEST_CASE("A phase list accepts every form a phase may take")
+{
+  fixture_910 fixture{"forms", 1};
+  auto& core = *fixture.cores[0];
+
+  // Run the controller through its phases, recording each as it begins
+  auto phases_of = [&](champsim::modules::phase_controller* pc) {
+    std::vector<champsim::phase_info> seen;
+    while (pc->advance(0) != status_910::DONE) {
+      seen.push_back(pc->phase());
+      core.instr_count += seen.back().length;
+      REQUIRE(pc->advance(1) == status_910::COMPLETE);
+    }
+    return seen;
+  };
+
+  SECTION("name, length, is_warmup and roi, each with its default, and a _comment")
+  {
+    auto phases = nlohmann::json::parse(R"([
+      {"length": 10},
+      {"name": "Warm", "is_warmup": true, "length": 20},
+      {"name": "Unmeasured", "is_warmup": false, "roi": false, "length": 30},
+      {"name": "Measured warmup", "is_warmup": true, "roi": true, "length": 40},
+      {"_comment": "a remark is not a key of the phase", "name": "Remarked", "length": 50}
+    ])");
+    auto seen = phases_of(fixture.controller(champsim::modules::ModuleBuilder("pc_forms", "PHASE_CONTROLLER").add_parameter("phases", phases)));
+
+    REQUIRE(seen.size() == 5);
+    CHECK(seen[0].name == "Phase");
+    CHECK_FALSE(seen[0].is_warmup);
+    CHECK(seen[0].roi);
+    CHECK(seen[0].length == 10);
+    CHECK(seen[1].name == "Warm");
+    CHECK(seen[1].is_warmup);
+    CHECK_FALSE(seen[1].roi);
+    CHECK_FALSE(seen[2].is_warmup);
+    CHECK_FALSE(seen[2].roi);
+    CHECK(seen[3].is_warmup);
+    CHECK(seen[3].roi);
+    CHECK(seen[4].name == "Remarked");
+    CHECK(seen[4].length == 50);
+  }
+
+  SECTION("a length written as a whole number in any notation, zero included")
+  {
+    auto phases = nlohmann::json::parse(R"([{"length": 0}, {"length": 64.0}, {"length": 1e3}])");
+    auto seen = phases_of(fixture.controller(champsim::modules::ModuleBuilder("pc_forms_len", "PHASE_CONTROLLER").add_parameter("phases", phases)));
+
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[0].length == 0);
+    CHECK(seen[1].length == 64);
+    CHECK(seen[2].length == 1000);
+  }
+
+  SECTION("warmup_length and simulation_length in place of a list")
+  {
+    auto seen = phases_of(fixture.controller(champsim::modules::ModuleBuilder("pc_forms_ws", "PHASE_CONTROLLER")
+                                                 .add_parameter("warmup_length", uint64_t{7})
+                                                 .add_parameter("simulation_length", uint64_t{9})));
+
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[0].name == "Warmup");
+    CHECK(seen[0].is_warmup);
+    CHECK_FALSE(seen[0].roi);
+    CHECK(seen[0].length == 7);
+    CHECK(seen[1].name == "Simulation");
+    CHECK_FALSE(seen[1].is_warmup);
+    CHECK(seen[1].roi);
+    CHECK(seen[1].length == 9);
+  }
+
+  SECTION("one of the two lengths alone, the other being zero")
+  {
+    auto seen = phases_of(fixture.controller(champsim::modules::ModuleBuilder("pc_forms_s", "PHASE_CONTROLLER").add_parameter("simulation_length", uint64_t{9})));
+
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[0].length == 0);
+    CHECK(seen[1].length == 9);
+  }
+}
