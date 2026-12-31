@@ -53,7 +53,8 @@ static void collect_config_vars(const nlohmann::json& node, std::set<std::string
       out_vars.insert(s.substr(1));
   } else if (node.is_object()) {
     for (auto& [k, v] : node.items())
-      collect_config_vars(v, out_vars);
+      if (k != "_comment" && k != "_description")
+        collect_config_vars(v, out_vars);
   } else if (node.is_array()) {
     for (auto& elem : node)
       collect_config_vars(elem, out_vars);
@@ -261,6 +262,10 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
         continue;
       }
     } catch (const std::exception&) {
+    }
+    if (val == "true" || val == "false") {
+      cli_args[vn] = (val == "true");
+      continue;
     }
     cli_args[vn] = val;
   }

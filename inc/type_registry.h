@@ -9,6 +9,8 @@
 #define TYPE_REGISTRY_H
 
 #include <any>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -57,6 +59,16 @@ public:
       return false;
     out = convert_or_exit(reg_it->second, val, val);
     return true;
+  }
+
+  // Whether a JSON value is a whole number that is not negative, however it was written (64, 64.0, 6.4e1).
+  static bool is_count(const nlohmann::json& val)
+  {
+    if (val.is_number_float()) {
+      const auto number = val.get<double>();
+      return number >= 0 && number < 18446744073709551616.0 && number == std::floor(number);
+    }
+    return val.is_number_unsigned() || (val.is_number_integer() && val.get<int64_t>() >= 0);
   }
 
   static bool has_type(const std::string& type_key) { return type_registry_map().count(type_key) > 0; }

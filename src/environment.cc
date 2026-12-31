@@ -96,7 +96,9 @@ void substitute_variables(json& node, const json& root, const json& cli_args, co
   } else if (node.is_object()) {
     const auto name = node.contains("name") && node["name"].is_string() ? node["name"].get<std::string>() : std::string{};
     for (auto& [key, val] : node.items()) {
-      substitute_variables(val, root, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+      if (key != "_comment" && key != "_description") {
+        substitute_variables(val, root, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+      }
     }
   } else if (node.is_array()) {
     for (std::size_t i = 0; i < node.size(); ++i) {
@@ -145,9 +147,9 @@ void check_module_declarations(const json& children, const std::string& where, s
 // The root keys the environment reads itself.
 void check_root(const json& config)
 {
-  const auto is_count = [](const json& value) { return value.is_number_integer() && (value.is_number_unsigned() || value.get<int64_t>() >= 0); };
-  const auto is_power_of_two = [is_count](const json& value) {
-    return is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
+  const auto is_count = champsim::type_registry::is_count;
+  const auto is_power_of_two = [](const json& value) {
+    return champsim::type_registry::is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
   };
   const std::string where{"the root"};
   if (!config.contains("children")) {

@@ -58,9 +58,12 @@ long long lookup_multiplier(const std::string& suffix, std::initializer_list<std
 // ====== Individual type parsers ======
 
 // "frequency": "4G"  →  champsim::chrono::picoseconds (period)
+// The text of a typed value. A bare number is its own text, so {"bits": 6} reads as {"bits": "6"}.
+std::string text_of(const json& val) { return val.is_number() ? val.dump() : val.get<std::string>(); }
+
 std::any parse_frequency(const json& val)
 {
-  auto s = val.get<std::string>();
+  auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
   auto multiplier = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}, {"T", 1000000000000LL}}, s));
   if (!(value > 0)) {
@@ -76,7 +79,7 @@ std::any parse_frequency(const json& val)
 // "time": "200n"  →  champsim::chrono::{pico,nano,micro,milli,}seconds
 std::any parse_time(const json& val)
 {
-  auto s = val.get<std::string>();
+  auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
   if (value < 0)
     throw std::invalid_argument("a time cannot be negative");
@@ -157,7 +160,7 @@ const bool reg_string_from_integer = [] {
 // "bytes": "2Mi"  →  champsim::data::bytes (always stored as bytes base unit)
 std::any parse_bytes(const json& val)
 {
-  auto s = val.get<std::string>();
+  auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
   auto mult = lookup_multiplier(suffix,
                                 {{"Ki", 1024LL},
@@ -178,7 +181,7 @@ std::any parse_bytes(const json& val)
 // "bits": "64"  →  champsim::data::bits
 std::any parse_bits(const json& val)
 {
-  auto s = val.get<std::string>();
+  auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
   auto mult = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}}, s));
   if (value < 0 || value * mult >= std::ldexp(1.0, 62))
@@ -189,7 +192,7 @@ std::any parse_bits(const json& val)
 // "bandwidth": 2  →  champsim::bandwidth::maximum_type
 std::any parse_bandwidth(const json& val)
 {
-  if (!val.is_number_integer() || val.get<long long>() < 0)
+  if (!champsim::type_registry::is_count(val))
     throw std::invalid_argument("a bandwidth is a whole number that is not negative");
   return champsim::bandwidth::maximum_type{val.get<long long>()};
 }
@@ -199,7 +202,7 @@ std::any parse_optional_uint64(const json& val)
 {
   if (val.is_null())
     return std::optional<uint64_t>{};
-  if (!val.is_number_integer() || (!val.is_number_unsigned() && val.get<long long>() < 0))
+  if (!champsim::type_registry::is_count(val))
     throw std::invalid_argument("expected null or a whole number that is not negative");
   return std::optional<uint64_t>{val.get<uint64_t>()};
 }
