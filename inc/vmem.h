@@ -53,7 +53,7 @@ private:
   // champsim::page_number last_ppage;
 
   [[nodiscard]] champsim::buddy_allocator all_frames() const;
-  champsim::page_number allocate_page(uint32_t cpu_num, std::size_t level, uint64_t index);
+  champsim::page_number allocate_page(champsim::buddy_allocator::owner page);
   champsim::page_table& get_page_table(uint32_t cpu_num);
 
 public:

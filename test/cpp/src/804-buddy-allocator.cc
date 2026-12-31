@@ -6,12 +6,17 @@
 #include <vector>
 
 #include "buddy_allocator.h"
+#include "page_size.hpp"
 
 using champsim::buddy_allocator;
 using champsim::page_number;
+using champsim::test::pages;
+using namespace champsim::data::data_literals;
 
 namespace
 {
+buddy_allocator::owner page(uint64_t vpage) { return {0, 0, page_number{vpage}}; }
+
 // Checks that the blocks are aligned and in the memory, and that they do not overlap
 struct used_pages {
   uint64_t begin;
@@ -52,18 +57,18 @@ SCENARIO("The buddy allocator splits the smallest block that is large enough")
 
     WHEN("A page is allocated")
     {
-      REQUIRE(uut.allocate(0, 0) == page_number{0});
+      REQUIRE(uut.allocate(pages(0), page(0)) == page_number{0});
 
       THEN("The next blocks come from the remaining halves, and not from a larger block")
       {
-        REQUIRE(uut.allocate(0, 0) == page_number{1});
-        REQUIRE(uut.allocate(0, 0) == page_number{2});
-        REQUIRE(uut.allocate(1, 0) == page_number{4});
-        REQUIRE(uut.allocate(0, 0) == page_number{3});
-        REQUIRE(uut.allocate(3, 0) == page_number{8});
-        REQUIRE_FALSE(uut.allocate(2, 0).has_value());
-        REQUIRE(uut.allocate(1, 0) == page_number{6});
-        REQUIRE_FALSE(uut.allocate(0, 0).has_value());
+        REQUIRE(uut.allocate(pages(0), page(0)) == page_number{1});
+        REQUIRE(uut.allocate(pages(0), page(0)) == page_number{2});
+        REQUIRE(uut.allocate(pages(1), page(0)) == page_number{4});
+        REQUIRE(uut.allocate(pages(0), page(0)) == page_number{3});
+        REQUIRE(uut.allocate(pages(3), page(0)) == page_number{8});
+        REQUIRE_FALSE(uut.allocate(pages(2), page(0)).has_value());
+        REQUIRE(uut.allocate(pages(1), page(0)) == page_number{6});
+        REQUIRE_FALSE(uut.allocate(pages(0), page(0)).has_value());
       }
     }
   }
@@ -81,7 +86,7 @@ SCENARIO("The buddy allocator merges free blocks")
     std::vector<std::pair<page_number, std::size_t>> blocks{};
     for (uint64_t i = 0; i < 4 * end; ++i) {
       const std::size_t order = i < 200 ? i * 7 % 5 : 0;
-      if (auto block = uut.allocate(order, i); block.has_value()) {
+      if (auto block = uut.allocate(pages(order), page(i)); block.has_value()) {
         used.add(*block, order);
         blocks.emplace_back(*block, order);
       }
@@ -94,7 +99,7 @@ SCENARIO("The buddy allocator merges free blocks")
       std::sort(std::begin(blocks), std::end(blocks),
                 [](auto x, auto y) { return x.first.template to<uint64_t>() * 7919 % 4099 < y.first.template to<uint64_t>() * 7919 % 4099; });
       for (auto [block, order] : blocks) {
-        uut.release(block, order);
+        uut.release(block, pages(order));
       }
 
       THEN("The largest blocks are available again")
@@ -102,7 +107,7 @@ SCENARIO("The buddy allocator merges free blocks")
         REQUIRE(uut.available_pages() == end - begin);
         used_pages used_again{begin, end};
         for (std::size_t order = 13; order-- > 0;) {
-          for (auto block = uut.allocate(order, 0); block.has_value(); block = uut.allocate(order, 0)) {
+          for (auto block = uut.allocate(pages(order), page(0)); block.has_value(); block = uut.allocate(pages(order), page(0))) {
             used_again.add(*block, order);
           }
           REQUIRE_FALSE(used_again.has_free_block(order));
@@ -121,24 +126,24 @@ SCENARIO("Freed pages are used again before the large blocks are broken down")
   GIVEN("A memory of 16384 pages that were all allocated one by one, and then freed")
   {
     buddy_allocator uut{page_number{0}, page_number{16384}, seed, 16};
-    std::vector<page_number> pages{};
-    for (uint64_t page = 0; page < 16384; ++page) {
-      pages.push_back(uut.allocate(0, page).value());
+    std::vector<page_number> used{};
+    for (uint64_t vpage = 0; vpage < 16384; ++vpage) {
+      used.push_back(uut.allocate(pages(0), page(vpage)).value());
     }
-    for (auto page : pages) {
-      uut.release(page, 0);
+    for (auto block : used) {
+      uut.release(block, pages(0));
     }
 
     WHEN("A quarter of the memory is allocated again")
     {
-      for (uint64_t page = 0; page < 4096; ++page) {
-        uut.allocate(0, page);
+      for (uint64_t vpage = 0; vpage < 4096; ++vpage) {
+        uut.allocate(pages(0), page(vpage));
       }
 
       THEN("Most of the other memory is still in blocks of 256 pages")
       {
         std::size_t large_blocks = 0;
-        while (uut.allocate(8, large_blocks).has_value()) {
+        while (uut.allocate(pages(8), page(large_blocks)).has_value()) {
           ++large_blocks;
         }
         REQUIRE(large_blocks >= 40); // 48 is the most that fit
@@ -151,6 +156,7 @@ SCENARIO("Pages of different sizes share the physical memory")
 {
   auto seed = GENERATE(as<std::optional<uint64_t>>{}, std::nullopt, 1, 2);
   auto min_blocks = GENERATE(as<std::size_t>{}, 0, 16, 256);
+  champsim::test::with_page_size page_size{GENERATE(as<champsim::data::bytes>{}, 2_kiB, 4_kiB, 64_kiB, 1_GiB)};
 
   GIVEN("A memory of 4096 pages, of which the first 256 are not used")
   {
@@ -167,7 +173,7 @@ SCENARIO("Pages of different sizes share the physical memory")
       std::set<std::size_t> refused{};
       for (uint64_t i = 0; uut.available_pages() > 0 && i < 100000; ++i) {
         const auto order = orders.at(i % std::size(orders));
-        const auto block = uut.allocate(order, i);
+        const auto block = uut.allocate(pages(order), page(i));
         if (block.has_value()) {
           used.add(*block, order);
           expected -= 1ull << order;
@@ -183,7 +189,7 @@ SCENARIO("Pages of different sizes share the physical memory")
       {
         REQUIRE(counted);
         REQUIRE(uut.available_pages() == 0);
-        REQUIRE_FALSE(uut.allocate(0, 0).has_value());
+        REQUIRE_FALSE(uut.allocate(pages(0), page(0)).has_value());
       }
     }
   }
@@ -196,14 +202,14 @@ SCENARIO("Small pages do not use up the large blocks")
   GIVEN("A memory of 4 GiB, of which 256 MiB are used as pages of 4 KiB")
   {
     buddy_allocator uut{page_number{256}, page_number{1ull << 20}, seed};
-    for (uint64_t page = 0; page < 65536; ++page) {
-      uut.allocate(0, page);
+    for (uint64_t vpage = 0; vpage < 65536; ++vpage) {
+      uut.allocate(pages(0), page(vpage));
     }
 
     THEN("Almost all of the other memory can be used as pages of 2 MiB")
     {
       std::size_t large_pages = 0;
-      while (uut.allocate(9, large_pages).has_value()) {
+      while (uut.allocate(pages(9), page(large_pages)).has_value()) {
         ++large_pages;
       }
       REQUIRE(large_pages >= 2047 - 128 - 8); // the small pages need 128 blocks of 2 MiB, and the list has up to 4096 other pages
@@ -218,21 +224,22 @@ SCENARIO("The address of a page does not depend on small changes in the order of
 
   GIVEN("The same page faults in two slightly different orders")
   {
-    std::vector<uint64_t> pages(32768);
-    std::generate(std::begin(pages), std::end(pages), [page = uint64_t{0x10000}, stride]() mutable { return page += stride; });
+    std::vector<uint64_t> vpages(32768);
+    std::generate(std::begin(vpages), std::end(vpages), [vpage = uint64_t{0x10000}, stride]() mutable { return vpage += stride; });
     buddy_allocator first{page_number{256}, page_number{1ull << 24}, 1}, second{page_number{256}, page_number{1ull << 24}, 1};
     std::map<uint64_t, std::optional<page_number>> expected{};
-    for (auto page : pages) {
-      expected[page] = first.allocate(order, page);
+    for (auto vpage : vpages) {
+      expected[vpage] = first.allocate(pages(order), page(vpage));
     }
 
     WHEN("They are allocated in the second order")
     {
-      for (auto it = std::begin(pages); it != std::end(pages); it += 8) {
+      for (auto it = std::begin(vpages); it != std::end(vpages); it += 8) {
         std::reverse(it, std::next(it, 8));
       }
-      const auto same = std::count_if(std::begin(pages), std::end(pages), [&](auto page) { return second.allocate(order, page) == expected.at(page); });
-      THEN("Almost all pages have the same address") { REQUIRE(same > static_cast<long>(std::size(pages) * 97 / 100)); }
+      const auto same =
+          std::count_if(std::begin(vpages), std::end(vpages), [&](auto vpage) { return second.allocate(pages(order), page(vpage)) == expected.at(vpage); });
+      THEN("Almost all pages have the same address") { REQUIRE(same > static_cast<long>(std::size(vpages) * 97 / 100)); }
     }
   }
 }
@@ -243,7 +250,48 @@ SCENARIO("The buddy allocator supports very large memories")
   {
     buddy_allocator uut{page_number{256}, page_number{1ull << 48}, 1};
     REQUIRE(uut.available_pages() == (1ull << 48) - 256);
-    REQUIRE(uut.allocate(18, 0).has_value());
-    REQUIRE(uut.allocate(0, 0).has_value());
+    REQUIRE(uut.allocate(pages(18), page(0)).has_value());
+    REQUIRE(uut.allocate(pages(0), page(0)).has_value());
+  }
+}
+
+SCENARIO("The buddy allocator only has blocks of a power of two of pages")
+{
+  buddy_allocator uut{page_number{0}, page_number{16}, 1};
+  auto size = GENERATE(as<champsim::data::bytes>{}, 0_kiB, 2_kiB, 5_kiB, 12_kiB, -4_kiB);
+  THEN("Other sizes are an error")
+  {
+    REQUIRE_THROWS(uut.allocate(size, page(0)));
+    REQUIRE_THROWS(uut.release(page_number{0}, size));
+    REQUIRE(uut.available_pages() == 16);
+  }
+  THEN("A block that is larger than the memory is not available") { REQUIRE_FALSE(uut.allocate(1_TiB, page(0)).has_value()); }
+}
+
+SCENARIO("Each page has its own position on the lists")
+{
+  GIVEN("Pages that only differ in the address space, the level, or the upper or lower bits of the address")
+  {
+    constexpr uint64_t last_page = (1ull << 52) - 1;
+    std::vector<buddy_allocator::owner> owners{};
+    for (uint32_t address_space : {0u, 1u, 256u, 0xffffffffu}) {
+      for (auto level : std::vector<std::size_t>{0, 1, 16}) {
+        for (uint64_t vpage : std::vector<uint64_t>{0, 1, 1ull << 51, last_page}) {
+          owners.push_back({address_space, level, page_number{vpage}});
+        }
+      }
+    }
+
+    THEN("They get different blocks from the same memory")
+    {
+      buddy_allocator memory{page_number{256}, page_number{1ull << 24}, 1, 1ull << 14};
+      memory.allocate(4_kiB, {}); // fills the list
+      std::set<page_number> blocks{};
+      for (auto owner : owners) {
+        auto uut = memory;
+        blocks.insert(uut.allocate(4_kiB, owner).value());
+      }
+      REQUIRE(std::size(blocks) == std::size(owners));
+    }
   }
 }

@@ -32,8 +32,8 @@ namespace champsim
 /**
  * A buddy allocator for physical memory, in which the address of a page does not depend on small changes in the order of the page faults.
  *
- * A block of order n is 2^n contiguous pages, aligned to its size. There is a list of free blocks for each order, and a page always comes from the list of its
- * own size. Only free blocks are stored, so the size of this structure does not depend on the size of the memory.
+ * A block can have any power-of-two size of at least one page, and is aligned to its size. There is a list of free blocks for each size, and a page always
+ * comes from the list of its own size. Only free blocks are stored, so the size of this structure does not depend on the size of the memory.
  *
  * Each list is a hash list. A page uses the first free block at or after the position that the seed and the page give it. The position of a block only depends
  * on the seed and its address, so it stays the same when other blocks are added or removed.
@@ -49,10 +49,11 @@ class buddy_allocator
   std::size_t min_blocks;
   std::size_t num_free;
   uint64_t num_splits = 0;
-  std::vector<free_list> free_blocks{}; // by order
+  std::vector<free_list> free_blocks{}; // the blocks in list n are 2^n pages
 
   enum class use : uint64_t { BLOCK, PAGE, SPLIT };
-  [[nodiscard]] uint64_t position(use kind, uint64_t value) const;
+  template <typename... Values>
+  [[nodiscard]] uint64_t position(use kind, Values... values) const;
   [[nodiscard]] free_list::value_type entry(page_number block) const;
 
   page_number take(std::size_t order, uint64_t pos);
@@ -60,6 +61,15 @@ class buddy_allocator
   bool merge_smaller_blocks(std::size_t order);
 
 public:
+  /**
+   * The page that uses a block. With the same seed, it always has the same position on the lists.
+   */
+  struct owner {
+    uint32_t address_space;
+    std::size_t level;       // of a page table page, or 0 for a page of the program
+    page_number first_vpage; // that is in the page, or that is translated by the page table page
+  };
+
   /**
    * :param begin: The first page of the memory.
    * :param end: The page after the last one.
@@ -72,16 +82,16 @@ public:
   /**
    * Allocate a block.
    *
-   * :param order: The size of the block is 2^order pages.
-   * :param page: A number that identifies the virtual page that uses the block.
+   * :param size: The size of the block. This must be a power of two, and at least one page.
+   * :param page: The page that uses the block.
    * :returns: The first page of the block, or nothing if there is no free block of this size.
    */
-  std::optional<page_number> allocate(std::size_t order, uint64_t page);
+  std::optional<page_number> allocate(data::bytes size, owner page);
 
   /**
    * Free a block. It is merged with its buddy, the other half of the larger block, if that is free and the list has enough other blocks.
    */
-  void release(page_number block, std::size_t order);
+  void release(page_number block, data::bytes size);
 
   /**
    * The number of free pages, in blocks of any size.

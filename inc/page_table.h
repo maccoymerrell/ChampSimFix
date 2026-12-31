@@ -39,16 +39,22 @@ namespace champsim
  */
 class page_table
 {
-  // Either a page or another node, in 64 bits
+  // Like in a real page table, an entry is an address with other information in the bits of the page offset. It is not stored as an address or a page number,
+  // because these also store their extent.
   class entry
   {
-    uint64_t bits;
+    uint64_t value;
 
   public:
-    entry(uint64_t value, std::size_t order, bool is_node) : bits((value << 7) | (uint64_t{order} << 1) | (is_node ? 1 : 0)) {}
-    [[nodiscard]] uint64_t value() const { return bits >> 7; } // the first physical page, or the number of the node
-    [[nodiscard]] std::size_t order() const { return (bits >> 1) % 64; }
-    [[nodiscard]] bool is_node() const { return bits % 2 == 1; }
+    constexpr static data::bits offset_bits{7}; // one for the type of the entry, and six for the size of the page
+
+    entry(page_number ppage, data::bits order);
+    explicit entry(std::size_t node);
+
+    [[nodiscard]] bool is_node() const;
+    [[nodiscard]] std::size_t node() const;
+    [[nodiscard]] page_number ppage() const;
+    [[nodiscard]] data::bits order() const; // the size of the page is PAGE_SIZE * 2^order
   };
 
   struct node {
@@ -62,24 +68,26 @@ class page_table
     void insert(std::size_t index, entry value);
   };
 
-  std::size_t index_bits;
+  data::bits index_width;
   std::size_t num_levels;
   std::deque<node> nodes{}; // the first one is the root
 
+  [[nodiscard]] std::size_t max_entries() const;
   [[nodiscard]] std::size_t index(page_number vpage, std::size_t level) const;
   std::optional<std::size_t> find_or_create_node(page_number vpage, std::size_t level);
 
 public:
   struct translation {
     page_number ppage;
-    std::size_t order; // the size of the page that it belongs to is 2^order times the smallest page
+    data::bytes page_size; // of the page that it belongs to
   };
 
   /**
-   * :param entries_per_node: The number of entries in a page table page.
-   * :param min_levels: The number of levels of the simulated page table. There are more levels here if that is not enough for all addresses.
+   * There are as many levels as are needed to translate all of the bits of a page number.
+   *
+   * :param index_width: The number of address bits that are translated by each level. A page table page has 2^index_width entries.
    */
-  page_table(std::size_t entries_per_node, std::size_t min_levels);
+  explicit page_table(data::bits index_width);
 
   /**
    * Find the physical page for a virtual page, which can be any part of a larger page.
@@ -89,12 +97,14 @@ public:
   [[nodiscard]] std::optional<translation> find(page_number vpage) const;
 
   /**
-   * Map a page. Both the virtual and the physical page must be aligned to the size of the page.
+   * Map a page.
    *
-   * :param order: The size of the page is 2^order times the smallest page.
-   * :returns: Whether the page was mapped. Nothing changes if a part of it is already in use.
+   * :param vpage: The first virtual page. This must be aligned to the size of the page.
+   * :param ppage: The first physical page. This must be aligned to the size of the page.
+   * :param page_size: The size of the page. This must be a power of two, and at least PAGE_SIZE.
+   * :returns: Whether the page was mapped. No translation changes if a part of it is already in use.
    */
-  bool insert(page_number vpage, page_number ppage, std::size_t order = 0);
+  bool insert(page_number vpage, page_number ppage, data::bytes page_size = data::bytes{PAGE_SIZE});
 
   /**
    * The physical address of the page table page that translates this virtual page at the given level. It has no value until one is assigned.

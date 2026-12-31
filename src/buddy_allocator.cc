@@ -17,12 +17,23 @@
 #include "buddy_allocator.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 #include "util/bits.h"
 
 namespace
 {
-constexpr auto pages_in(std::size_t order) { return static_cast<champsim::page_number::difference_type>(1ull << order); }
+constexpr auto pages_in(std::size_t order) { return champsim::page_number::difference_type{1} << order; }
+
+bool is_aligned(champsim::page_number block, std::size_t order) { return block.slice_lower(champsim::data::bits{order}).to<uint64_t>() == 0; }
+
+std::size_t order_of(champsim::data::bytes size)
+{
+  if (size < champsim::data::bytes{PAGE_SIZE} || !champsim::is_power_of_2(size.count())) {
+    throw std::invalid_argument{"The size of a block must be a power of two, and at least one page"};
+  }
+  return champsim::lg2(size.count()) - LOG2_PAGE_SIZE;
+}
 
 // SplitMix64. This is the same with each compiler and standard library, unlike std::hash.
 constexpr uint64_t hash(uint64_t value)
@@ -39,8 +50,8 @@ champsim::buddy_allocator::buddy_allocator(page_number begin, page_number end, s
 {
   // Cover the memory with the largest aligned blocks that fit
   while (begin < end) {
-    std::size_t order = lg2(static_cast<uint64_t>(uoffset(begin, end)));
-    while (begin.to<uint64_t>() % (1ull << order) != 0) {
+    std::size_t order = lg2(uoffset(begin, end));
+    while (!is_aligned(begin, order)) {
       --order;
     }
     if (order >= std::size(free_blocks)) {
@@ -51,12 +62,16 @@ champsim::buddy_allocator::buddy_allocator(page_number begin, page_number end, s
   }
 }
 
-uint64_t champsim::buddy_allocator::position(use kind, uint64_t value) const
+// Without a seed, all positions are 0. The blocks are then sorted by their address, and the first one is used.
+template <typename... Values>
+uint64_t champsim::buddy_allocator::position(use kind, Values... values) const
 {
-  if (seed.has_value()) {
-    return hash(hash(hash(*seed) + static_cast<uint64_t>(kind)) ^ value);
+  if (!seed.has_value()) {
+    return 0;
   }
-  return kind == use::BLOCK ? value : 0; // the blocks are sorted by address, and the first one is used
+  auto result = hash(hash(*seed) + static_cast<uint64_t>(kind));
+  ((result = hash(result ^ uint64_t{values})), ...);
+  return result;
 }
 
 champsim::buddy_allocator::free_list::value_type champsim::buddy_allocator::entry(page_number block) const
@@ -111,7 +126,7 @@ bool champsim::buddy_allocator::merge_smaller_blocks(std::size_t order)
     auto& list = free_blocks[n];
     std::vector<page_number> pairs{};
     for (const auto& [pos, block] : list) {
-      if (block.to<uint64_t>() % (2ull << n) == 0 && list.count(entry(block + pages_in(n))) > 0) {
+      if (is_aligned(block, n + 1) && list.count(entry(block + pages_in(n))) > 0) {
         pairs.push_back(block);
       }
     }
@@ -124,8 +139,9 @@ bool champsim::buddy_allocator::merge_smaller_blocks(std::size_t order)
   return std::size(free_blocks[order]) > num_before;
 }
 
-std::optional<champsim::page_number> champsim::buddy_allocator::allocate(std::size_t order, uint64_t page)
+std::optional<champsim::page_number> champsim::buddy_allocator::allocate(data::bytes size, owner page)
 {
+  const auto order = order_of(size);
   if (order >= std::size(free_blocks)) {
     return std::nullopt;
   }
@@ -135,14 +151,15 @@ std::optional<champsim::page_number> champsim::buddy_allocator::allocate(std::si
     return std::nullopt;
   }
   num_free -= 1ull << order;
-  return take(order, position(use::PAGE, page));
+  return take(order, position(use::PAGE, page.address_space, page.level, page.first_vpage.to<uint64_t>()));
 }
 
-void champsim::buddy_allocator::release(page_number block, std::size_t order)
+void champsim::buddy_allocator::release(page_number block, data::bytes size)
 {
+  auto order = order_of(size);
   num_free += 1ull << order;
   for (; order + 1 < std::size(free_blocks) && std::size(free_blocks[order]) > min_blocks; ++order) {
-    const page_number buddy{block.to<uint64_t>() ^ (1ull << order)};
+    const auto buddy = is_aligned(block, order + 1) ? block + pages_in(order) : block - pages_in(order);
     if (free_blocks[order].erase(entry(buddy)) == 0) {
       break;
     }
