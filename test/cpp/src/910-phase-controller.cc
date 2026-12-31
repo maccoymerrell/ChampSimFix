@@ -448,18 +448,24 @@ TEST_CASE("A phase list accepts every form a phase may take")
     CHECK(seen[4].length == 50);
   }
 
-  SECTION("warmup_length and simulation_length, read from the controller's own declaration only")
+  SECTION("warmup_length and simulation_length, read like any other parameter")
   {
-    // An enclosing scope that holds both lengths: neither reaches a controller that leaves it out
     auto enclosing = std::make_shared<const std::map<std::string, std::any>>(
         std::map<std::string, std::any>{{"warmup_length", uint64_t{500}}, {"simulation_length", uint64_t{700}}});
-    auto seen = phases_of(fixture.controller(
-        champsim::modules::ModuleBuilder("pc_forms_own", "PHASE_CONTROLLER").push_scope_frame(enclosing).add_parameter("simulation_length", uint64_t{100})));
 
+    // A controller that gives neither takes both from an enclosing scope
+    auto seen = phases_of(fixture.controller(champsim::modules::ModuleBuilder("pc_forms_scope", "PHASE_CONTROLLER").push_scope_frame(enclosing)));
     REQUIRE(seen.size() == 2);
     CHECK(seen[0].is_warmup);
-    CHECK(seen[0].length == 0);
+    CHECK(seen[0].length == 500);
     CHECK_FALSE(seen[1].is_warmup);
+    CHECK(seen[1].length == 700);
+
+    // A controller's own length is read before the scope's
+    seen = phases_of(fixture.controller(
+        champsim::modules::ModuleBuilder("pc_forms_own", "PHASE_CONTROLLER").push_scope_frame(enclosing).add_parameter("simulation_length", uint64_t{100})));
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[0].length == 500);
     CHECK(seen[1].length == 100);
   }
 

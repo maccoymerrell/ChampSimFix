@@ -194,8 +194,7 @@ class. An empty set stands for every ``module_lifecycle`` module built so far:
 
     explicit my_controller(champsim::modules::ModuleBuilder builder)
         : phase_controller(builder.get_parent<champsim::modules::environment_module>(),
-                           builder.has_parameter("governs") ? builder.get_parameter<std::vector<champsim::module_lifecycle*>>("governs")
-                                                            : std::vector<champsim::module_lifecycle*>{})
+                           builder.get_parameter<std::vector<champsim::module_lifecycle*>>("governs", true, {}))
     {
     }
 
@@ -273,7 +272,7 @@ arbitrary phase list::
 Each entry needs a ``length``, a whole number. ``name`` defaults to ``"Phase"``, ``is_warmup``
 to ``false`` and ``roi`` to the opposite of ``is_warmup``; a ``_comment`` is allowed and any
 other key is an error.
-``"phases"`` cannot be given together with ``warmup_length`` or ``simulation_length``. When
+When ``"phases"`` is given, ``warmup_length`` and ``simulation_length`` are not read. When
 those two are used, one that is left out is 0.
 
 **Multiple controllers.** A configuration may declare any number of phase controllers.

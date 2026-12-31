@@ -383,7 +383,6 @@ public:
 
   bool is_valid() const { return model != "" && module_name != ""; }
 
-  bool has_parameter(const std::string& name) const { return parameters.find(name) != parameters.end(); }
   // Internal check: parent has been set to a typed pointer (not the default std::nullptr_t)
   bool has_parent() const { return parent.has_value() && parent.type() != typeid(std::nullptr_t); }
 
