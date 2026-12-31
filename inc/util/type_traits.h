@@ -18,6 +18,11 @@
 #define UTIL_TYPE_TRAITS_H
 
 #include <any>
+#include <cstdlib>
+#include <cxxabi.h>
+#include <memory>
+#include <string>
+#include <typeinfo>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -33,6 +38,14 @@ inline constexpr bool is_specialization_v<Primary<Args...>, Primary> = true;
 template <typename T, template <typename...> typename Primary>
 struct is_specialization : std::bool_constant<is_specialization_v<T, Primary>> {
 };
+
+// A type's name as a person would write it, for error messages.
+inline std::string readable_type_name(const std::type_info& type)
+{
+  int status = 0;
+  std::unique_ptr<char, void (*)(void*)> demangled{abi::__cxa_demangle(type.name(), nullptr, nullptr, &status), std::free};
+  return (status == 0 && demangled != nullptr) ? std::string{demangled.get()} : std::string{type.name()};
+}
 
 // Try to extract a numeric value from std::any by attempting casts from common stored types.
 // Returns true and sets 'out' on success.

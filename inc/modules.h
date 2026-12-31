@@ -232,6 +232,13 @@ public:
         dump_log_ += line;
         fmt::print("{}", line);
       }
+      if constexpr (std::is_pointer_v<T>) {
+        // A module that can do without a connection reads it as optional.
+        if (!optional && *found.value == nullptr) {
+          fmt::print("[MODULE] [{}] ERROR: parameter {} is a connection this module requires; it cannot be null\n", module_name, name);
+          exit(-1);
+        }
+      }
       return *found.value;
     }
     if (optional) {
@@ -274,7 +281,8 @@ private:
               return std::optional<T>{std::any_cast<T>(std::move(converted))};
           }
         }
-        fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct?\n", module_name, name);
+        fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct? (the module reads {}; the value given is {})\n",
+                   module_name, name, champsim::readable_type_name(typeid(T)), champsim::readable_type_name(a.type()));
         exit(-1);
       }
     };

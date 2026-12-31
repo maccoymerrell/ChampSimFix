@@ -115,10 +115,23 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     if (config_stream.is_open()) {
       try {
         config_json = nlohmann::json::parse(config_stream);
-      } catch (const nlohmann::json::parse_error& e) {
+      } catch (const std::exception& e) {
         fmt::print("ERROR: Failed to parse JSON config file {}: {}\n", config_file_path, e.what());
         return 1;
       }
+    } else {
+      fmt::print("ERROR: cannot open the configuration file {}\n", config_file_path);
+      return 1;
+    }
+  }
+  if (!config_json.is_object()) {
+    fmt::print("ERROR: the configuration must be a JSON object\n");
+    return 1;
+  }
+  for (const auto& [key, expected] : {std::pair{"environment", nlohmann::json::value_t::string}, std::pair{"cycle_skip", nlohmann::json::value_t::boolean}}) {
+    if (config_json.contains(key) && config_json[key].type() != expected) {
+      fmt::print("ERROR: the configuration's \"{}\" must be a {}\n", key, expected == nlohmann::json::value_t::string ? "string" : "boolean");
+      return 1;
     }
   }
 
@@ -129,6 +142,10 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   // Parse config for system parameters
   std::string env_model = config_json.value("environment", std::string("LEGACY_ENVIRONMENT"));
   bool is_legacy_env = (env_model == "LEGACY_ENVIRONMENT");
+  if (is_legacy_env && config_json.contains("children")) {
+    fmt::print("ERROR: the configuration declares \"children\", which only the explicit format reads; add \"environment\": \"ENVIRONMENT\"\n");
+    return 1;
+  }
   // CLI expects one trace per packet producer. The legacy env spawns one producer per core,
   // so its producer count == num_cores; explicit envs declare producers in the config and accept any count.
   std::size_t legacy_num_producers = config_json.value("num_cores", 1u);
@@ -168,11 +185,12 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       app2.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
   std::map<std::string, CLI::Option*> dynamic_cli_options;
   for (auto& [vn, val] : dynamic_cli_vars) {
-    if (app2.get_option_no_throw("--" + vn) != nullptr || vn == "help") {
-      fmt::print("ERROR: the configuration uses the variable ${0}, but --{0} is already an option of the simulator; rename the variable\n", vn);
+    try {
+      dynamic_cli_options[vn] = app2.add_option("--" + vn, val, "Config variable: $" + vn);
+    } catch (const CLI::Error&) {
+      fmt::print("ERROR: the configuration uses the variable ${0}, but --{0} cannot be made an option: it is already one, or is not a valid name\n", vn);
       return 1;
     }
-    dynamic_cli_options[vn] = app2.add_option("--" + vn, val, "Config variable: $" + vn);
   }
 
   // Legacy env requires exactly legacy_num_producers traces; explicit envs allow any (resolved via $traceN).

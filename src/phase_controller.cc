@@ -175,8 +175,36 @@ class default_phase_controller : public champsim::modules::phase_controller
   static std::vector<champsim::phase_info> parse_phases(champsim::modules::ModuleBuilder& builder)
   {
     std::vector<champsim::phase_info> phases;
+    auto malformed = [&builder](const std::string& problem) {
+      fmt::print("ERROR: phase controller {}: {}\n", builder.get_name(), problem);
+      std::exit(-1);
+    };
+    const bool has_lengths = builder.has_parameter("warmup_length") || builder.has_parameter("simulation_length");
     if (builder.has_parameter("phases")) {
-      for (auto& p : builder.get_parameter<nlohmann::json>("phases")) {
+      if (has_lengths) {
+        malformed("give either \"phases\" or warmup_length/simulation_length, not both");
+      }
+      const auto listed = builder.get_parameter<nlohmann::json>("phases", true, nlohmann::json{});
+      if (!listed.is_array()) {
+        malformed("\"phases\" must be a list of phases");
+      }
+      for (const auto& p : listed) {
+        if (!p.is_object()) {
+          malformed("each entry of \"phases\" must be an object");
+        }
+        for (const auto& [key, value] : p.items()) {
+          const bool is_flag = (key == "is_warmup" || key == "roi");
+          if (key != "name" && key != "length" && !is_flag) {
+            malformed(fmt::format("a phase has no \"{}\" (its keys are name, length, is_warmup and roi)", key));
+          }
+          if ((key == "name" && !value.is_string()) || (is_flag && !value.is_boolean())
+              || (key == "length" && !value.is_number_unsigned())) {
+            malformed(fmt::format("a phase's \"{}\" must be a {}", key, key == "name" ? "string" : is_flag ? "boolean" : "whole number that is not negative"));
+          }
+        }
+        if (!p.contains("length")) {
+          malformed("each phase needs a \"length\"");
+        }
         champsim::phase_info pi;
         pi.name = p.value("name", "Phase");
         pi.is_warmup = p.value("is_warmup", false);
@@ -184,7 +212,7 @@ class default_phase_controller : public champsim::modules::phase_controller
         pi.length = p.value("length", uint64_t{0});
         phases.push_back(pi);
       }
-    } else if (builder.has_parameter("warmup_length") || builder.has_parameter("simulation_length")) {
+    } else if (has_lengths) {
       uint64_t wlen = builder.get_parameter<uint64_t>("warmup_length", true, 0ULL);
       uint64_t slen = builder.get_parameter<uint64_t>("simulation_length", true, 0ULL);
       phases = {

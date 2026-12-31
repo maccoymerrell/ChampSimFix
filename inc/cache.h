@@ -267,7 +267,7 @@ public:
       : champsim::modules::cache_module(builder.get_parameter<champsim::chrono::picoseconds>("clock_period")),
         upper_levels(builder.get_parameter<std::vector<champsim::modules::channel_module*>>("upper_levels")),
         lower_level(builder.get_parameter<champsim::modules::channel_module*>("lower_level")),
-        lower_translate(builder.get_parameter<champsim::modules::channel_module*>("lower_translate")), NAME(builder.get_name()),
+        lower_translate(builder.get_parameter<champsim::modules::channel_module*>("lower_translate", true)), NAME(builder.get_name()),
         NUM_SET(builder.get_parameter<uint32_t>("num_sets")), NUM_WAY(builder.get_parameter<uint32_t>("num_ways")),
         MSHR_SIZE(builder.get_parameter<uint32_t>("mshr_size")), PQ_SIZE(builder.get_parameter<std::size_t>("pq_size")),
         HIT_LATENCY(builder.get_parameter<uint64_t>("hit_latency") * builder.get_parameter<champsim::chrono::picoseconds>("clock_period")),

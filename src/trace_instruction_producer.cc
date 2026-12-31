@@ -11,8 +11,11 @@
  *     never signals end-of-stream and the phase runs to its length (default: true)
  */
 
+#include <cstdlib>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <fmt/core.h>
 
 #include "instruction_producer.h"
 #include "modules.h"
@@ -37,6 +40,10 @@ struct trace_instruction_producer : public champsim::modules::instruction_produc
         repeat_(builder.get_parameter<bool>("repeat", true, true))
   {
     producer_group_ = builder.get_parameter<std::string>("producer_group", true, std::string{});
+    if (!std::filesystem::is_regular_file(trace_path_)) {
+      fmt::print("ERROR: trace producer {}: the trace file '{}' does not exist or is not a file\n", builder.get_name(), trace_path_);
+      std::exit(-1);
+    }
   }
 
   champsim::tracereader& reader()

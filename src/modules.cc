@@ -18,7 +18,10 @@
 
 #include <cstdlib>
 #include <map>
+#include <string>
+#include <vector>
 #include <fmt/core.h>
+#include <fmt/ranges.h>
 
 #include "cache.h"
 #include "instruction_producer.h"
@@ -44,21 +47,25 @@ void champsim::modules::environment_module::validate_phase_governance() const
   for (auto& controller : controllers) {
     for (auto* lifecycle : controller.get().governed_modules()) {
       if (!owning_controller.try_emplace(lifecycle, controller_idx).second) {
-        fmt::print("ERROR: a module_lifecycle module is governed by more than one phase controller; governance sets must be disjoint\n");
+        fmt::print("ERROR: {} is governed by more than one phase controller, or listed twice by one; governance sets must be disjoint (a controller "
+                   "with no \"governs\" governs every module declared before it)\n",
+                   lifecycle->stat_name());
         std::exit(-1);
       }
     }
     ++controller_idx;
   }
 
-  std::size_t orphans = 0;
+  std::vector<std::string> orphans;
   for (auto& lifecycle : typed_view<champsim::module_lifecycle>("module_lifecycle")) {
     if (owning_controller.find(&lifecycle.get()) == owning_controller.end()) {
-      ++orphans;
+      orphans.push_back(lifecycle.get().stat_name());
     }
   }
-  if (orphans > 0) {
-    fmt::print("ERROR: {} module_lifecycle module(s) are governed by no phase controller; every module_lifecycle module must be governed\n", orphans);
+  if (!orphans.empty()) {
+    fmt::print("ERROR: {} module_lifecycle module(s) are governed by no phase controller ({}); every module_lifecycle module must be governed (a "
+               "controller with no \"governs\" governs every module declared before it)\n",
+               orphans.size(), fmt::join(orphans, ", "));
     std::exit(-1);
   }
 }
