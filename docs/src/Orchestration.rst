@@ -314,8 +314,7 @@ Listeners observe **hooks**: named points the simulator reports from. The hooks 
      - A consumer advanced, or ran the first cycle of a phase. Carries the consumer, and its
        cumulative progress and cycles, in that consumer's own unit.
    * - ``phase_begin``
-     - A phase controller began a phase on the modules it governs. Carries the ``phase_info``
-       and the consumers among those modules.
+     - A phase controller began a phase on the modules it governs. Carries the ``phase_info``.
 
 Using listeners
 ^^^^^^^^^^^^^^^^^^^^

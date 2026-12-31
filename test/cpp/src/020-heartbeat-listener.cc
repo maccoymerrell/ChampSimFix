@@ -35,10 +35,7 @@ void emit_progress(const hb_consumer& consumer, uint64_t total, uint64_t cycles)
   champsim::hooks::progress.emit(static_cast<const champsim::modules::packet_consumer&>(consumer), total, cycles);
 }
 
-void emit_begin_phase(bool is_warmup, std::vector<std::reference_wrapper<champsim::modules::packet_consumer>> consumers)
-{
-  champsim::hooks::phase_begin.emit(champsim::phase_info{"Test", is_warmup, !is_warmup, 0}, consumers);
-}
+void emit_begin_phase(bool is_warmup) { champsim::hooks::phase_begin.emit(champsim::phase_info{"Test", is_warmup, !is_warmup, 0}); }
 
 } // namespace
 
@@ -48,7 +45,7 @@ TEST_CASE("The heartbeat prints one line after 10M packets of progress") {
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false, {cpu0});
+    emit_begin_phase(false);
 
     uint64_t total = 0;
     for (int i = 0; i < 5000000; ++i) {
@@ -69,12 +66,12 @@ TEST_CASE("The heartbeat prints cumulative and heartbeat IPC correctly after a p
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(true, {cpu0});
+    emit_begin_phase(true);
 
     uint64_t total = 0;
     for (int i = 0; i < 11000000; ++i) {
         if (i == 5000000) {
-          emit_begin_phase(false, {cpu0});
+          emit_begin_phase(false);
         }
 
         if (i < 4000000) {
@@ -102,7 +99,7 @@ TEST_CASE("The heartbeat tracks each consumer independently") {
     hb.set_output(capture);
     std::vector<hb_consumer> cpus{hb_consumer{0}, hb_consumer{1}, hb_consumer{2}, hb_consumer{3}};
 
-    emit_begin_phase(false, {cpus[0], cpus[1], cpus[2], cpus[3]});
+    emit_begin_phase(false);
 
     std::vector<uint64_t> totals(4, 0);
     for (int i = 0; i < 5000000; ++i) {
@@ -130,7 +127,7 @@ TEST_CASE("The heartbeat honors a configured interval") {
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false, {cpu0});
+    emit_begin_phase(false);
 
     uint64_t total = 0;
     for (int i = 0; i < 500000; ++i) {
@@ -148,7 +145,7 @@ TEST_CASE("The heartbeat baseline advances by whole intervals when progress over
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false, {cpu0});
+    emit_begin_phase(false);
 
     uint64_t total = 0;
     for (int i = 0; i < 14; ++i) {
