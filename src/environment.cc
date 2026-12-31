@@ -145,7 +145,7 @@ void check_module_declarations(const json& children, const std::string& where, s
 // The root keys the environment reads itself.
 void check_root(const json& config)
 {
-  const auto is_count = [](const json& value) { return value.is_number_unsigned(); };
+  const auto is_count = [](const json& value) { return value.is_number_integer() && (value.is_number_unsigned() || value.get<int64_t>() >= 0); };
   const auto is_power_of_two = [is_count](const json& value) {
     return is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
   };
@@ -232,6 +232,9 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
   std::any converted;
   if (champsim::type_registry::try_convert(val, converted)) {
     builder.add_raw_parameter(key, std::move(converted));
+    if (val.is_object() && val.contains("null")) {
+      builder.mark_configured_null(key);
+    }
   }
 }
 
