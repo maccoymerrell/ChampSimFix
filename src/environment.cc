@@ -397,26 +397,20 @@ champsim::environment::environment(ModuleBuilder builder)
     module_order_.emplace_back(name, iface);
   }
 
-  // Compute deadlock threshold purely from parameter types.
-  // Every champsim::chrono::picoseconds parameter is a time value; the minimum
-  // is the time quantum and the sum of all latencies is the worst-case total.
-  // sum/min gives worst-case cycles, floored at 500.
+  // Deadlock threshold, as the legacy environment sets it: 500000 cycles of the slowest clock for
+  // each cycle of the fastest.
   {
     using ps_rep = champsim::chrono::picoseconds::rep;
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();
-    ps_rep sum_ps = 0;
-    for (auto& [name, bp] : builder_params_) {
-      for (auto& [key, val] : bp.get_parameters()) {
-        if (auto* p = std::any_cast<champsim::chrono::picoseconds>(&val)) {
-          if (p->count() > 0) {
-            min_ps = std::min(min_ps, p->count());
-            sum_ps += p->count();
-          }
-        }
-      }
+    ps_rep max_ps = 0;
+    for (const champsim::operable& op : typed_view<champsim::operable>("operable")) {
+      min_ps = std::min(min_ps, op.clock_period.count());
+      max_ps = std::max(max_ps, op.clock_period.count());
     }
-    if (min_ps < std::numeric_limits<ps_rep>::max() && min_ps > 0)
-      deadlock_cycles_ = static_cast<int>(std::max((sum_ps / min_ps) * 3, ps_rep{500}));
+    if (max_ps > 0) {
+      const auto ratio = std::max(ps_rep{1}, max_ps / min_ps);
+      deadlock_cycles_ = static_cast<int>(std::min(ratio * 500000, ps_rep{std::numeric_limits<int>::max()}));
+    }
   }
 
   validate_phase_governance();
