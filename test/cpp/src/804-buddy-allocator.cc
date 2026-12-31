@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch.hpp>
-#include <map>
+#include <iterator>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <vector>
@@ -51,9 +52,9 @@ struct used_pages {
 
 SCENARIO("The buddy allocator splits the smallest block that is large enough")
 {
-  GIVEN("A memory of 16 pages, with lists that are only refilled when they are empty")
+  GIVEN("A memory of 16 pages, without a seed")
   {
-    buddy_allocator uut{page_number{0}, page_number{16}, std::nullopt, 0};
+    buddy_allocator uut{page_number{0}, page_number{16}, std::nullopt};
 
     WHEN("A page is allocated")
     {
@@ -76,12 +77,12 @@ SCENARIO("The buddy allocator splits the smallest block that is large enough")
 
 SCENARIO("The buddy allocator merges free blocks")
 {
-  auto min_blocks = GENERATE(as<std::size_t>{}, 0, 16, 2048);
+  auto num_queues = GENERATE(as<std::size_t>{}, 1, 16, 2048);
 
   GIVEN("A memory with these bounds that is allocated in blocks of different sizes")
   {
     auto [begin, end] = GENERATE(table<uint64_t, uint64_t>({{0, 4096}, {256, 4096}, {3, 3001}}));
-    buddy_allocator uut{page_number{begin}, page_number{end}, 1, min_blocks};
+    buddy_allocator uut{page_number{begin}, page_number{end}, 1, num_queues};
     used_pages used{begin, end};
     std::vector<std::pair<page_number, std::size_t>> blocks{};
     for (uint64_t i = 0; i < 4 * end; ++i) {
@@ -155,13 +156,13 @@ SCENARIO("Freed pages are used again before the large blocks are broken down")
 SCENARIO("Pages of different sizes share the physical memory")
 {
   auto seed = GENERATE(as<std::optional<uint64_t>>{}, std::nullopt, 1, 2);
-  auto min_blocks = GENERATE(as<std::size_t>{}, 0, 16, 256);
+  auto num_queues = GENERATE(as<std::size_t>{}, 1, 16, 256);
   champsim::test::with_page_size page_size{GENERATE(as<champsim::data::bytes>{}, 2_kiB, 4_kiB, 64_kiB, 1_GiB)};
 
   GIVEN("A memory of 4096 pages, of which the first 256 are not used")
   {
     constexpr uint64_t begin = 256, end = 4096;
-    buddy_allocator uut{page_number{begin}, page_number{end}, seed, min_blocks};
+    buddy_allocator uut{page_number{begin}, page_number{end}, seed, num_queues};
     used_pages used{begin, end};
     REQUIRE(uut.available_pages() == end - begin);
 
@@ -212,34 +213,68 @@ SCENARIO("Small pages do not use up the large blocks")
       while (uut.allocate(pages(9), page(large_pages)).has_value()) {
         ++large_pages;
       }
-      REQUIRE(large_pages >= 2047 - 128 - 8); // the small pages need 128 blocks of 2 MiB, and the list has up to 4096 other pages
+      REQUIRE(large_pages >= 2047 - 128 - 128); // the small pages need 128 blocks of 2 MiB. As much is free, but broken down for the queues.
     }
   }
 }
 
-SCENARIO("The address of a page does not depend on small changes in the order of the page faults")
+SCENARIO("The address of a page does not depend on small changes in the page faults")
 {
-  auto order = GENERATE(as<std::size_t>{}, 0, 4);
-  auto stride = GENERATE(as<uint64_t>{}, 1, 512);
+  auto orders = GENERATE(as<std::vector<std::size_t>>{}, std::vector<std::size_t>{0}, std::vector<std::size_t>{4}, std::vector<std::size_t>{0, 0, 0, 9},
+                         std::vector<std::size_t>{0, 0, 2, 0, 9, 0, 2});
+  auto seed = GENERATE(as<uint64_t>{}, 1, 2);
 
-  GIVEN("The same page faults in two slightly different orders")
+  GIVEN("Pages of these sizes in 64 GiB of memory")
   {
-    std::vector<uint64_t> vpages(32768);
-    std::generate(std::begin(vpages), std::end(vpages), [vpage = uint64_t{0x10000}, stride]() mutable { return vpage += stride; });
-    buddy_allocator first{page_number{256}, page_number{1ull << 24}, 1}, second{page_number{256}, page_number{1ull << 24}, 1};
-    std::map<uint64_t, std::optional<page_number>> expected{};
-    for (auto vpage : vpages) {
-      expected[vpage] = first.allocate(pages(order), page(vpage));
-    }
+    constexpr uint64_t num_pages = 32768;
+    std::vector<uint64_t> faults(num_pages);
+    std::iota(std::begin(faults), std::end(faults), 0);
+    auto allocate = [orders](buddy_allocator& uut, uint64_t i) {
+      return uut.allocate(pages(orders.at(i % std::size(orders))), page(i * 512));
+    };
 
-    WHEN("They are allocated in the second order")
+    buddy_allocator first{page_number{256}, page_number{1ull << 24}, seed}, second{page_number{256}, page_number{1ull << 24}, seed};
+    std::vector<std::optional<page_number>> expected{};
+    std::transform(std::begin(faults), std::end(faults), std::back_inserter(expected), [&](auto i) { return allocate(first, i); });
+
+    WHEN("The order of the page faults changes")
     {
-      for (auto it = std::begin(vpages); it != std::end(vpages); it += 8) {
+      for (auto it = std::begin(faults); it != std::end(faults); it += 8) {
         std::reverse(it, std::next(it, 8));
       }
-      const auto same =
-          std::count_if(std::begin(vpages), std::end(vpages), [&](auto vpage) { return second.allocate(pages(order), page(vpage)) == expected.at(vpage); });
-      THEN("Almost all pages have the same address") { REQUIRE(same > static_cast<long>(std::size(vpages) * 97 / 100)); }
+      const auto same = std::count_if(std::begin(faults), std::end(faults), [&](auto i) { return allocate(second, i) == expected.at(i); });
+      THEN("Almost all pages have the same address") { REQUIRE(same > static_cast<long>(num_pages * 98 / 100)); }
+    }
+
+    WHEN("There are a few other pages")
+    {
+      const auto same = std::count_if(std::begin(faults), std::end(faults), [&](auto i) {
+        if (i % 10000 == 0) {
+          second.allocate(pages(0), page((1ull << 40) + i));
+        }
+        return allocate(second, i) == expected.at(i);
+      });
+      THEN("Almost all pages have the same address") { REQUIRE(same > static_cast<long>(num_pages * 98 / 100)); }
+    }
+  }
+}
+
+SCENARIO("A page does not depend on the other pages in the same queue")
+{
+  GIVEN("Two buddy allocators with few queues")
+  {
+    buddy_allocator first{page_number{256}, page_number{1ull << 24}, 1, 256}, second{page_number{256}, page_number{1ull << 24}, 1, 256};
+
+    WHEN("One of them has one more page for every 100 pages")
+    {
+      std::size_t same = 0;
+      for (uint64_t vpage = 0; vpage < 32768; ++vpage) {
+        if (vpage % 100 == 0) {
+          second.allocate(pages(0), page((1ull << 40) + vpage));
+        }
+        same += first.allocate(pages(0), page(vpage)) == second.allocate(pages(0), page(vpage)) ? 1 : 0;
+      }
+      THEN("Most of the pages have the same address") { REQUIRE(same > 32768 * 3 / 4); }
     }
   }
 }
@@ -266,9 +301,14 @@ SCENARIO("The buddy allocator only has blocks of a power of two of pages")
     REQUIRE(uut.available_pages() == 16);
   }
   THEN("A block that is larger than the memory is not available") { REQUIRE_FALSE(uut.allocate(1_TiB, page(0)).has_value()); }
+  THEN("The number of queues must be a power of two")
+  {
+    auto num_queues = GENERATE(as<std::size_t>{}, 0, 3);
+    REQUIRE_THROWS(buddy_allocator{page_number{0}, page_number{16}, 1, num_queues});
+  }
 }
 
-SCENARIO("Each page has its own position on the lists")
+SCENARIO("Each page has its own hash")
 {
   GIVEN("Pages that only differ in the address space, the level, or the upper or lower bits of the address")
   {
@@ -285,7 +325,7 @@ SCENARIO("Each page has its own position on the lists")
     THEN("They get different blocks from the same memory")
     {
       buddy_allocator memory{page_number{256}, page_number{1ull << 24}, 1, 1ull << 14};
-      memory.allocate(4_kiB, {}); // fills the list
+      memory.allocate(4_kiB, {}); // fills the queues
       std::set<page_number> blocks{};
       for (auto owner : owners) {
         auto uut = memory;

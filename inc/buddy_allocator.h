@@ -19,9 +19,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
-#include <set>
-#include <utility>
 #include <vector>
 
 #include "address.h"
@@ -35,34 +34,38 @@ namespace champsim
  * A block can have any power-of-two size of at least one page, and is aligned to its size. There is a list of free blocks for each size, and a page always
  * comes from the list of its own size. Only free blocks are stored, so the size of this structure does not depend on the size of the memory.
  *
- * Each list is a hash list. A page uses the first free block at or after the position that the seed and the page give it. The position of a block only depends
- * on the seed and its address, so it stays the same when other blocks are added or removed.
+ * Each list is divided into queues. A page always uses the same queue, and takes the block whose hash matches it best. Other pages only change this if they
+ * take the same block.
  *
- * This is only stable if there are many blocks to choose from. A list that gets low is refilled before it is empty: the smallest larger block is broken down,
- * or, if there is none, pairs of smaller blocks are merged.
+ * If the queue is empty, a larger block is broken down: the smallest one that has a block for every queue, or the smallest one if there is none. If there is no
+ * larger block, the next queue is used. If all queues are empty, pairs of smaller blocks are merged.
  */
 class buddy_allocator
 {
-  using free_list = std::set<std::pair<uint64_t, page_number>>; // the position and the first page of each block
+  struct free_list {
+    std::map<uint64_t, std::vector<page_number>> queues{}; // only those that are not empty. The blocks in a queue are sorted by address.
+    uint64_t num_refills = 0;
+  };
 
   std::optional<uint64_t> seed;
-  std::size_t min_blocks;
+  std::size_t num_queues;
   std::size_t num_free;
-  uint64_t num_splits = 0;
   std::vector<free_list> free_blocks{}; // the blocks in list n are 2^n pages
 
-  enum class use : uint64_t { BLOCK, PAGE, SPLIT };
+  enum class use : uint64_t { BLOCK, PAGE, REFILL };
   template <typename... Values>
-  [[nodiscard]] uint64_t position(use kind, Values... values) const;
-  [[nodiscard]] free_list::value_type entry(page_number block) const;
+  [[nodiscard]] uint64_t hash_of(use kind, Values... values) const;
+  [[nodiscard]] uint64_t queue_of(page_number block, std::size_t order) const;
 
-  page_number take(std::size_t order, uint64_t pos);
+  void insert(page_number block, std::size_t order);
+  bool remove(page_number block, std::size_t order);
+  page_number take(std::size_t order, uint64_t user_hash);
   bool split_larger_block(std::size_t order);
-  bool merge_smaller_blocks(std::size_t order);
+  void merge_smaller_blocks(std::size_t order);
 
 public:
   /**
-   * The page that uses a block. With the same seed, it always has the same position on the lists.
+   * The page that uses a block. With the same seed, it always has the same hash.
    */
   struct owner {
     uint32_t address_space;
@@ -74,10 +77,10 @@ public:
    * :param begin: The first page of the memory.
    * :param end: The page after the last one.
    * :param seed: Decides where the pages are. Without a seed, the free block with the lowest address is used.
-   * :param min_blocks: A list with no more blocks than this is refilled. With more blocks, the addresses are more stable, but more large blocks are broken
-   * down.
+   * :param num_queues: The number of queues for each size. This must be a power of two. With more queues, the addresses are more stable, but more large blocks
+   * are broken down.
    */
-  buddy_allocator(page_number begin, page_number end, std::optional<uint64_t> seed, std::size_t min_blocks = 2048);
+  buddy_allocator(page_number begin, page_number end, std::optional<uint64_t> seed, std::size_t num_queues = 2048);
 
   /**
    * Allocate a block.
@@ -89,7 +92,7 @@ public:
   std::optional<page_number> allocate(data::bytes size, owner page);
 
   /**
-   * Free a block. It is merged with its buddy, the other half of the larger block, if that is free and the list has enough other blocks.
+   * Free a block. It is merged with its buddy, the other half of the larger block, if that is free.
    */
   void release(page_number block, data::bytes size);
 

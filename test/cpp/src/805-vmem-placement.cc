@@ -84,7 +84,7 @@ SCENARIO("The placement of the pages is reproducible")
   };
 
   // These must be the same with each compiler and standard library. If they change, so do the results of every simulation.
-  THEN("These pages are used") { REQUIRE(place(1) == std::vector<uint64_t>{0x486, 0x41c, 0x1f8c, 0x1f8a, 0x1c34}); }
+  THEN("These pages are used") { REQUIRE(place(1) == std::vector<uint64_t>{0x1ab9, 0x5953, 0x27b7, 0x2458, 0x2b11}); }
   THEN("Another seed uses other pages") { REQUIRE(place(1) != place(2)); }
   THEN("Without a seed, the pages are in the order in which they are touched")
   {
