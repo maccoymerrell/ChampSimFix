@@ -169,8 +169,7 @@ TEST_CASE("interface_registry::identify reports model and name for an instance")
 }
 
 TEST_CASE("json_stat_builder produces nested groups and arrays") {
-  nlohmann::json target;
-  champsim::json_stat_builder b{target};
+  champsim::json_stat_builder b;
   b.add("count", 42)
    .add("name", std::string{"hello"});
   auto sub = b.group("nested");

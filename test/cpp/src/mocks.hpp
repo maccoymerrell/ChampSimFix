@@ -21,10 +21,10 @@
 // NULL_INSTRUCTION_PRODUCER submodule attached, satisfying the core's required
 // instruction_producer. Pass a per-test mock name so trace messages identify which
 // test scenario constructed the producer.
-inline champsim::modules::ModuleBuilder test_core_defaults(const std::string& producer_name)
+inline champsim::modules::ModuleBuilder test_core_defaults(const std::string& ws_name)
 {
   auto b = champsim::defaults::default_core();
-  b.add_submodule("instruction_producer", champsim::modules::ModuleBuilder{producer_name, "NULL_INSTRUCTION_PRODUCER"});
+  b.add_submodule("instruction_producer", champsim::modules::ModuleBuilder{ws_name, "NULL_INSTRUCTION_PRODUCER"});
   return b;
 }
 
@@ -81,6 +81,7 @@ public:
     return 1; // never deadlock
   }
 
+  void begin_phase(bool) override {}
   std::size_t packet_count() const { return std::size(addresses); }
 };
 
@@ -135,6 +136,7 @@ public:
     return 1; // never deadlock
   }
 
+  void begin_phase(bool) override {}
   std::size_t packet_count() const { return mpacket_count; }
 };
 
@@ -170,6 +172,7 @@ public:
     return 1; // never deadlock
   }
 
+  void begin_phase(bool) override {}
   std::size_t packet_count() const { return mpacket_count; }
 
   void release_all()
@@ -247,6 +250,8 @@ struct queue_issue_MRP : public champsim::operable {
 
     return 1; // never deadlock
   }
+
+  void begin_phase(bool) override {}
 };
 
 namespace Catch

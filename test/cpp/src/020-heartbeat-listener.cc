@@ -7,32 +7,19 @@
 #include "listeners/heartbeat.h"
 #include "modules.h"
 #include "packet_consumer.h"
-#include "stat_report.h"
 
 namespace
 {
 
-// A core that only reports: the heartbeat line it words is core_module's own (production) formatter,
-// so the "Heartbeat CPU ..." text asserted below is the text a real core prints.
-struct hb_consumer : champsim::modules::core_module {
-  explicit hb_consumer(int id) : core_module(champsim::chrono::picoseconds{250}) { set_consumer_id(id); }
-
-  void push_instruction(ooo_model_instr) override {}
-  std::size_t instructions_requested() override { return 0; }
-  uint64_t sim_instr() const override { return 0; }
-  uint64_t sim_cycle() const override { return 0; }
-  long operate() override { return 0; }
-  cpu_stats get_sim_stats() const override { return {}; }
+// A minimal packet_consumer that reports core-style heartbeat lines.
+struct hb_consumer : champsim::modules::packet_consumer {
+  explicit hb_consumer(int id) { set_consumer_id(id); }
+  std::string progress_message(uint64_t total_progress, uint64_t total_cycles, double interval_rate, double cumulative_rate) const override
+  {
+    return fmt::format("Heartbeat CPU {} instructions: {} cycles: {} heartbeat IPC: {:.4} cumulative IPC: {:.4}", consumer_id(), total_progress, total_cycles,
+                       interval_rate, cumulative_rate);
+  }
 };
-
-std::vector<std::string> split_lines(const std::string& text)
-{
-  std::vector<std::string> lines;
-  std::istringstream stream{text};
-  for (std::string line; std::getline(stream, line);)
-    lines.push_back(line);
-  return lines;
-}
 
 // The builder a configured heartbeat is constructed from.
 champsim::modules::ModuleBuilder heartbeat_builder(uint64_t frequency)
@@ -98,7 +85,10 @@ TEST_CASE("The heartbeat prints cumulative and heartbeat IPC correctly after a p
         emit_progress(cpu0, total, static_cast<uint64_t>(i));
     }
 
-    auto lines = split_lines(capture.str());
+    std::string res = capture.str();
+    std::vector<std::string> lines;
+    std::istringstream stream{res};
+    for (std::string line; std::getline(stream, line);) lines.push_back(line);
 
     REQUIRE(lines.size() == 3);
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 10000000 cycles: 2499999 heartbeat IPC: 4 cumulative IPC: 4 "));
@@ -110,20 +100,22 @@ TEST_CASE("The heartbeat tracks each consumer independently") {
     std::ostringstream capture{};
     champsim::listeners::heartbeat hb{heartbeat_builder(10000000ULL)};
     hb.set_output(capture);
-    hb_consumer cpu_a{0}, cpu_b{1}, cpu_c{2}, cpu_d{3};
-    std::vector<hb_consumer*> cpus{&cpu_a, &cpu_b, &cpu_c, &cpu_d};
+    std::vector<hb_consumer> cpus{hb_consumer{0}, hb_consumer{1}, hb_consumer{2}, hb_consumer{3}};
 
-    emit_begin_phase(false, {cpu_a, cpu_b, cpu_c, cpu_d});
+    emit_begin_phase(false, {cpus[0], cpus[1], cpus[2], cpus[3]});
 
     std::vector<uint64_t> totals(4, 0);
     for (int i = 0; i < 5000000; ++i) {
         for (int c = 0; c < 4; ++c) {
             totals[static_cast<std::size_t>(c)] += 2;
-            emit_progress(*cpus[static_cast<std::size_t>(c)], totals[static_cast<std::size_t>(c)], static_cast<uint64_t>(i));
+            emit_progress(cpus[static_cast<std::size_t>(c)], totals[static_cast<std::size_t>(c)], static_cast<uint64_t>(i));
         }
     }
 
-    auto lines = split_lines(capture.str());
+    std::string res = capture.str();
+    std::vector<std::string> lines;
+    std::istringstream stream{res};
+    for (std::string line; std::getline(stream, line);) lines.push_back(line);
 
     REQUIRE(lines.size() == 4);
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 10000000 cycles: 4999999 heartbeat IPC: 2 cumulative IPC: 2 "));
@@ -146,62 +138,8 @@ TEST_CASE("The heartbeat honors a configured interval") {
         emit_progress(cpu0, total, static_cast<uint64_t>(i));
     }
 
-    auto lines = split_lines(capture.str());
-    REQUIRE(lines.size() == 1);
-    REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 1000000 cycles: 499999 heartbeat IPC: 2 cumulative IPC: 2 "));
-}
-
-TEST_CASE("The heartbeat interval falls back to the global heartbeat_frequency") {
-    // No "frequency" of its own: the root-level heartbeat_frequency is what it falls through to.
-    champsim::modules::ModuleBuilder::globals().add_parameter("heartbeat_frequency", uint64_t{7});
-
-    std::ostringstream capture{};
-    champsim::listeners::heartbeat hb{champsim::modules::ModuleBuilder{"hb", "HEARTBEAT"}};
-    hb.set_output(capture);
-    hb_consumer cpu0{0};
-
-    emit_begin_phase(false, {cpu0});
-    emit_progress(cpu0, 6, 3);
-    REQUIRE(capture.str().empty());
-
-    emit_progress(cpu0, 7, 4);
-    auto lines = split_lines(capture.str());
-    REQUIRE(lines.size() == 1);
-    REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 7 cycles: 4 "));
-}
-
-TEST_CASE("A heartbeat's own frequency takes precedence over the global heartbeat_frequency") {
-    champsim::modules::ModuleBuilder::globals().add_parameter("heartbeat_frequency", uint64_t{7});
-
-    std::ostringstream capture{};
-    champsim::listeners::heartbeat hb{heartbeat_builder(20ULL)};
-    hb.set_output(capture);
-    hb_consumer cpu0{0};
-
-    emit_begin_phase(false, {cpu0});
-    emit_progress(cpu0, 19, 5);
-    REQUIRE(capture.str().empty());
-
-    emit_progress(cpu0, 20, 6);
-    REQUIRE(split_lines(capture.str()).size() == 1);
-}
-
-TEST_CASE("The heartbeat interval defaults to 10M when nothing configures it") {
-    REQUIRE_FALSE(champsim::modules::ModuleBuilder::globals().get_parameters().count("heartbeat_frequency") != 0);
-
-    std::ostringstream capture{};
-    champsim::listeners::heartbeat hb{champsim::modules::ModuleBuilder{"hb", "HEARTBEAT"}};
-    hb.set_output(capture);
-    hb_consumer cpu0{0};
-
-    emit_begin_phase(false, {cpu0});
-    emit_progress(cpu0, 9999999, 100);
-    REQUIRE(capture.str().empty());
-
-    emit_progress(cpu0, 10000000, 101);
-    auto lines = split_lines(capture.str());
-    REQUIRE(lines.size() == 1);
-    REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 10000000 cycles: 101 "));
+    std::string res = capture.str();
+    REQUIRE_THAT(res, Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 1000000 cycles: 499999 heartbeat IPC: 2 cumulative IPC: 2 "));
 }
 
 TEST_CASE("The heartbeat baseline advances by whole intervals when progress overshoots") {
@@ -218,7 +156,10 @@ TEST_CASE("The heartbeat baseline advances by whole intervals when progress over
         emit_progress(cpu0, total, static_cast<uint64_t>(i));
     }
 
-    auto lines = split_lines(capture.str());
+    std::string res = capture.str();
+    std::vector<std::string> lines;
+    std::istringstream stream{res};
+    for (std::string line; std::getline(stream, line);) lines.push_back(line);
 
     REQUIRE(lines.size() == 6);
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 12 "));

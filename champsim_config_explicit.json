@@ -433,8 +433,7 @@
     },
     {
       "_comment": "Listeners observe a run without taking part in it. The explicit format declares them like any other module, so a run gets exactly the instrumentation its configuration asks for. Give a parameter a $var to expose it on the command line.",
-      "name": "heartbeat", "module": "listener", "model": "HEARTBEAT",
-      "frequency": "$heartbeat_frequency"
+      "name": "heartbeat", "module": "listener", "model": "HEARTBEAT"
     },
     {
       "_comment": "Phase controller: drives warmup + simulation from CLI -w/-i via $vars.",

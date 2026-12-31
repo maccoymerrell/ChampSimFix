@@ -57,50 +57,31 @@ bool is_ref_array(const json& arr)
   return true;
 }
 
-// The value of a $-variable: what the command line gave, else the root key of that name, else the
-// entry of that name in the root "globals". A value may itself be a variable; `seen` holds the
-// variables already followed to reach this one.
-json variable_value(const std::string& vn, const json& root, const json& cli_args, const std::string& where, std::set<std::string>& seen)
+// The value of a $-variable, which only the command line gives.
+json variable_value(const std::string& vn, const json& cli_args, const std::string& where)
 {
-  const auto is_value = [](const json& candidate) { return !candidate.is_structured() && !candidate.is_null(); };
-  const json* value = nullptr;
   if (auto it = cli_args.find(vn); it != cli_args.end()) {
-    value = &*it;
-  } else if (it = root.find(vn); it != root.end() && is_value(*it)) {
-    value = &*it;
-  } else if (auto globals = root.find("globals"); globals != root.end() && globals->is_object() && globals->contains(vn) && is_value((*globals)[vn])) {
-    value = &(*globals)[vn];
+    return *it;
   }
-  if (value != nullptr && seen.insert(vn).second) {
-    if (value->is_string() && is_var(value->get<std::string>())) {
-      return variable_value(var_name(value->get<std::string>()), root, cli_args, where, seen);
-    }
-    return *value;
-  }
-  if (value != nullptr) {
-    fmt::print("[ENVIRONMENT] ERROR: $-variable '{}' (used at {}) is defined in terms of itself\n", vn, where);
-  } else {
-    fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used at {1}) was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, where);
-  }
+  fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used at {1}) was not given: pass --{0}\n", vn, where);
   std::exit(-1);
 }
 
 // Replace every "$name" string in the configuration with its value, wherever it appears.
-void substitute_variables(json& node, const json& root, const json& cli_args, const std::string& where)
+void substitute_variables(json& node, const json& cli_args, const std::string& where)
 {
   if (node.is_string() && is_var(node.get<std::string>())) {
-    std::set<std::string> seen;
-    node = variable_value(var_name(node.get<std::string>()), root, cli_args, where, seen);
+    node = variable_value(var_name(node.get<std::string>()), cli_args, where);
   } else if (node.is_object()) {
     const auto name = node.contains("name") && node["name"].is_string() ? node["name"].get<std::string>() : std::string{};
     for (auto& [key, val] : node.items()) {
       if (key != "_comment" && key != "_description") {
-        substitute_variables(val, root, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+        substitute_variables(val, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
       }
     }
   } else if (node.is_array()) {
     for (std::size_t i = 0; i < node.size(); ++i) {
-      substitute_variables(node[i], root, cli_args, fmt::format("{}[{}]", where, i));
+      substitute_variables(node[i], cli_args, fmt::format("{}[{}]", where, i));
     }
   }
 }
@@ -295,7 +276,7 @@ champsim::environment::environment(ModuleBuilder builder)
   json config = builder.get_parameter<json>("config_json");
   auto cli_args = builder.get_parameter<json>("cli_args", true, json::object());
   const json as_written = config;
-  substitute_variables(config, as_written, cli_args, "the root");
+  substitute_variables(config, cli_args, "the root");
   check_root(config);
 
   block_size_ = config.value("block_size", 64u);
