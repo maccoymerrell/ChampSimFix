@@ -41,12 +41,16 @@ heartbeat::heartbeat(champsim::modules::ModuleBuilder builder)
   progress_sub_ = champsim::hooks::progress.subscribe([this](const champsim::modules::packet_consumer& consumer, const uint64_t& total_progress,
                                                              const uint64_t& total_cycles) { on_progress(consumer, total_progress, total_cycles); });
 
-  phase_sub_ = champsim::hooks::phase_begin.subscribe([this](const champsim::phase_info& /*phase*/) {
-    // Rates are reported per phase, so every consumer re-baselines on its next report.
-    for (std::size_t i = 0; i < switched_phase_.size(); i++) {
-      switched_phase_[i] = true;
-    }
-  });
+  phase_sub_ = champsim::hooks::phase_begin.subscribe(
+      [this](const champsim::phase_info& /*phase*/, const std::vector<std::reference_wrapper<champsim::modules::packet_consumer>>& consumers) {
+        // Rates are reported per phase, so each consumer the phase began on re-baselines on its next report.
+        // A consumer that has not reported yet is measured from zero.
+        for (const auto& consumer : consumers) {
+          if (const int id = consumer.get().consumer_id(); id >= 0 && static_cast<std::size_t>(id) < switched_phase_.size()) {
+            switched_phase_[static_cast<std::size_t>(id)] = true;
+          }
+        }
+      });
 }
 
 void heartbeat::track(std::size_t idx)

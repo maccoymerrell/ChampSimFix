@@ -73,6 +73,7 @@ void O3_CPU::begin_phase(bool /*warmup*/)
 {
   begin_phase_instr = num_retired;
   begin_phase_time = current_time;
+  phase_start_unreported_ = true;
 
   // Record where the next phase begins
   stats_type stats;
@@ -1040,9 +1041,11 @@ long O3_CPU::retire_rob()
   // against externally injected ROB state (unit tests).
   num_scheduled_ = std::max(num_scheduled_ - retire_count, long{0});
   num_retired += retire_count;
-  if (retire_count > 0) {
-    // We advanced: report it against ourselves as a packet_consumer, in instructions. Whether
-    // anything is listening is the hook's business, not ours.
+  if (retire_count > 0 || phase_start_unreported_) {
+    // We advanced, or this is the first cycle of a phase, which is where its rates are measured
+    // from: report it against ourselves as a packet_consumer, in instructions. Whether anything is
+    // listening is the hook's business, not ours.
+    phase_start_unreported_ = false;
     champsim::hooks::progress.emit(static_cast<const champsim::modules::packet_consumer&>(*this), static_cast<uint64_t>(num_retired),
                                    static_cast<uint64_t>(current_time.time_since_epoch() / clock_period));
   }

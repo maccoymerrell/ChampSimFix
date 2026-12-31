@@ -67,7 +67,7 @@ void phase_controller::begin_phase_on_modules(const champsim::phase_info& phase)
   for (auto* lifecycle : governed_) {
     lifecycle->_begin_phase(phase.is_warmup);
   }
-  champsim::hooks::phase_begin.emit(phase);
+  champsim::hooks::phase_begin.emit(phase, governed_consumers_);
 }
 
 void phase_controller::end_phase_on_modules(const champsim::phase_info& phase)

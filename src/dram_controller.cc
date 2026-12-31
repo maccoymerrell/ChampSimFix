@@ -42,6 +42,8 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
       data_bus_period(builder.get_parameter<champsim::chrono::picoseconds>("dbus_period"))
 {
   auto num_channels = address_mapping.channels();
+  // A channel keeps an iterator into its own bank requests, so it must not be relocated once built.
+  channels.reserve(num_channels);
   for (std::size_t i{0}; i < num_channels; ++i) {
     channels.emplace_back(data_bus_period, builder.get_parameter<champsim::chrono::picoseconds>("mc_period"), builder.get_parameter<std::size_t>("n_rp"),
                           builder.get_parameter<std::size_t>("n_rcd"), builder.get_parameter<std::size_t>("n_cas"), builder.get_parameter<std::size_t>("n_ras"),
@@ -488,6 +490,13 @@ void MEMORY_CONTROLLER::begin_phase(bool warmup)
     new_stats.name = "Channel " + std::to_string(chan_idx++);
     chan.sim_stats = new_stats;
     chan._begin_phase(warmup);
+    if (warmup) {
+      // Warmup answers every queued request at once, so nothing is left for a bank or the data bus to finish.
+      for (auto& b_req : chan.bank_request) {
+        b_req.valid = false;
+      }
+      chan.active_request = std::end(chan.bank_request);
+    }
   }
 
   for (auto* ul : queues) {

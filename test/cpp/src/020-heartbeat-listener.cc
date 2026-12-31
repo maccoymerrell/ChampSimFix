@@ -48,7 +48,10 @@ void emit_progress(const hb_consumer& consumer, uint64_t total, uint64_t cycles)
   champsim::hooks::progress.emit(static_cast<const champsim::modules::packet_consumer&>(consumer), total, cycles);
 }
 
-void emit_begin_phase(bool is_warmup) { champsim::hooks::phase_begin.emit(champsim::phase_info{"Test", is_warmup, !is_warmup, 0}); }
+void emit_begin_phase(bool is_warmup, std::vector<std::reference_wrapper<champsim::modules::packet_consumer>> consumers)
+{
+  champsim::hooks::phase_begin.emit(champsim::phase_info{"Test", is_warmup, !is_warmup, 0}, consumers);
+}
 
 } // namespace
 
@@ -58,7 +61,7 @@ TEST_CASE("The heartbeat prints one line after 10M packets of progress") {
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu0});
 
     uint64_t total = 0;
     for (int i = 0; i < 5000000; ++i) {
@@ -79,12 +82,12 @@ TEST_CASE("The heartbeat prints cumulative and heartbeat IPC correctly after a p
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(true);
+    emit_begin_phase(true, {cpu0});
 
     uint64_t total = 0;
     for (int i = 0; i < 11000000; ++i) {
         if (i == 5000000) {
-          emit_begin_phase(false);
+          emit_begin_phase(false, {cpu0});
         }
 
         if (i < 4000000) {
@@ -113,7 +116,7 @@ TEST_CASE("The heartbeat tracks each consumer independently") {
     hb_consumer cpu_a{0}, cpu_b{1}, cpu_c{2}, cpu_d{3};
     std::vector<hb_consumer*> cpus{&cpu_a, &cpu_b, &cpu_c, &cpu_d};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu_a, cpu_b, cpu_c, cpu_d});
 
     std::vector<uint64_t> totals(4, 0);
     for (int i = 0; i < 5000000; ++i) {
@@ -141,7 +144,7 @@ TEST_CASE("The heartbeat honors a configured interval") {
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu0});
 
     uint64_t total = 0;
     for (int i = 0; i < 500000; ++i) {
@@ -163,7 +166,7 @@ TEST_CASE("The heartbeat interval falls back to the global heartbeat_frequency")
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu0});
     emit_progress(cpu0, 6, 3);
     REQUIRE(capture.str().empty());
 
@@ -181,7 +184,7 @@ TEST_CASE("A heartbeat's own frequency takes precedence over the global heartbea
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu0});
     emit_progress(cpu0, 19, 5);
     REQUIRE(capture.str().empty());
 
@@ -197,7 +200,7 @@ TEST_CASE("The heartbeat interval defaults to 10M when nothing configures it") {
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu0});
     emit_progress(cpu0, 9999999, 100);
     REQUIRE(capture.str().empty());
 
@@ -213,7 +216,7 @@ TEST_CASE("The heartbeat baseline advances by whole intervals when progress over
     hb.set_output(capture);
     hb_consumer cpu0{0};
 
-    emit_begin_phase(false);
+    emit_begin_phase(false, {cpu0});
 
     uint64_t total = 0;
     for (int i = 0; i < 14; ++i) {

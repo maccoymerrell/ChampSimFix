@@ -18,6 +18,8 @@
 #define UTIL_TYPE_TRAITS_H
 
 #include <any>
+#include <cmath>
+#include <limits>
 #include <type_traits>
 
 namespace champsim
@@ -103,6 +105,27 @@ auto numeric_any_cast(const std::any& val, T& out) -> std::enable_if_t<std::is_a
     return true;
   }
   return false;
+}
+
+// Whether the number held by 'val' can be represented by T: in range, and whole if T is integral.
+// True for anything that is not a number, which is not this function's to judge.
+template <typename T>
+auto numeric_any_fits(const std::any& val) -> std::enable_if_t<std::is_arithmetic_v<T>, bool>
+{
+  long double held{};
+  if (std::is_same_v<T, bool> || val.type() == typeid(bool) || !numeric_any_cast(val, held)) {
+    return true;
+  }
+  if (std::is_integral_v<T> && held != std::floor(held)) {
+    return false;
+  }
+  return held >= static_cast<long double>(std::numeric_limits<T>::lowest()) && held <= static_cast<long double>(std::numeric_limits<T>::max());
+}
+
+template <typename T>
+auto numeric_any_fits(const std::any&) -> std::enable_if_t<!std::is_arithmetic_v<T>, bool>
+{
+  return true;
 }
 
 template <typename T>

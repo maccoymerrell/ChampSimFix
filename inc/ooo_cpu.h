@@ -94,6 +94,7 @@ public:
   // cycle
   champsim::chrono::clock::time_point begin_phase_time{};
   long long begin_phase_instr = 0;
+  bool phase_start_unreported_ = false; // a phase began and its first cycle has not been reported to the progress hook
 
   // instruction
   long long num_retired = 0;
