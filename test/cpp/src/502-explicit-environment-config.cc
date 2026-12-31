@@ -1,5 +1,6 @@
 #include <any>
 #include <fstream>
+#include <functional>
 #include <catch.hpp>
 #include <nlohmann/json.hpp>
 
@@ -452,6 +453,39 @@ SCENARIO("Explicit environment with custom config still has correct cache sizes"
       auto& pf = l2c_builder.get_submodules("prefetcher");
       REQUIRE(pf.size() == 1);
       REQUIRE(pf[0].get_model() == "spp_dev");
+    }
+  }
+}
+
+// ====== Deadlock threshold ======
+
+SCENARIO("The explicit environment derives its deadlock threshold from its modules' clocks") {
+  GIVEN("The shipped explicit configuration, which describes the legacy default's system") {
+    auto* env = make_explicit_env(load_config("../../champsim_config_explicit.json"));
+
+    THEN("It is the legacy default's: two times 500000, for a 250 ps core and a 625 ps memory controller") {
+      REQUIRE(env->get_deadlock_cycles() == 1000000);
+    }
+  }
+  GIVEN("A configuration whose modules all share one clock period") {
+    auto config = load_config("explicit-1core.json");
+    std::function<void(json&)> same_clock = [&](json& node) {
+      if (node.is_object()) {
+        for (const auto* key : {"clock_period", "mc_period"}) {
+          if (node.contains(key))
+            node[key] = json{{"time", "500p"}};
+        }
+      }
+      if (node.is_structured()) {
+        for (auto& child : node)
+          same_clock(child);
+      }
+    };
+    same_clock(config);
+    auto* env = make_explicit_env(config);
+
+    THEN("It is 500000") {
+      REQUIRE(env->get_deadlock_cycles() == 500000);
     }
   }
 }

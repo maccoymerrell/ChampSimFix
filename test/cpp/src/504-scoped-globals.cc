@@ -1,0 +1,129 @@
+#include <catch.hpp>
+#include <nlohmann/json.hpp>
+
+#include "environment.h"
+#include "modules.h"
+
+namespace
+{
+
+// Probe child: records what its constructor resolves for a set of knobs
+struct probe_btb_504 : public champsim::modules::btb {
+  long seen_shared, seen_inner, seen_parent_local;
+
+  explicit probe_btb_504(champsim::modules::ModuleBuilder builder)
+      : seen_shared(builder.get_parameter<long>("t504_shared_knob", true, -1)), seen_inner(builder.get_parameter<long>("t504_inner_knob", true, -1)),
+        seen_parent_local(builder.get_parameter<long>("t504_parent_local", true, -1))
+  {
+  }
+  void initialize_btb() override {}
+  void update_btb(champsim::address, champsim::address, bool, uint8_t) override {}
+  std::pair<champsim::address, bool> btb_prediction(champsim::address, uint8_t) override { return {}; }
+};
+
+static champsim::modules::btb::register_module<probe_btb_504> probe_btb_reg("PROBE_BTB_504");
+
+// Probe core: records its own resolutions and constructs its children
+struct probe_core_504 : public champsim::modules::core_module {
+  long seen_shared, seen_explicit;
+  std::vector<probe_btb_504*> children_;
+
+  explicit probe_core_504(champsim::modules::ModuleBuilder builder)
+      : core_module(champsim::chrono::picoseconds{250}), seen_shared(builder.get_parameter<long>("t504_shared_knob", true, -1)),
+        seen_explicit(builder.get_parameter<long>("t504_explicit_knob", true, -1))
+  {
+    for (const auto& sub : builder.get_submodules("btb", true)) {
+      children_.push_back(dynamic_cast<probe_btb_504*>(champsim::modules::btb::create_instance(sub, static_cast<champsim::modules::core_module*>(this))));
+    }
+  }
+
+  void push_instruction(ooo_model_instr) override {}
+  std::size_t instructions_requested() override { return 0; }
+  uint64_t sim_instr() const override { return 0; }
+  uint64_t sim_cycle() const override { return 0; }
+  long operate() override { return 0; }
+  void quiet(bool) override {}
+  uint8_t get_cpu_num() const override { return 0; }
+  cpu_stats get_sim_stats() const override { return {}; }
+  cpu_stats get_roi_stats() const override { return {}; }
+};
+
+static champsim::modules::core_module::register_module<probe_core_504> probe_core_reg("PROBE_CORE_504");
+
+} // namespace
+
+TEST_CASE("Top-level config scalars are globals and 'globals' blocks scope lexically")
+{
+  nlohmann::json config = {
+      // bare top-level scalar: a global, visible everywhere
+      {"t504_shared_knob", 7},
+      // explicit root globals block: equivalent standing
+      {"globals", nlohmann::json{{"t504_explicit_knob", 11}}},
+      {"children",
+       nlohmann::json::array({
+           // c0 opens a scope shadowing the root value, and adds a scope-only knob;
+           // it also has an ordinary (module-local) parameter
+           nlohmann::json{
+               {"name", "c0"},
+               {"module", "core"},
+               {"model", "PROBE_CORE_504"},
+               {"globals", nlohmann::json{{"t504_shared_knob", 9}, {"t504_inner_knob", 3}}},
+               {"t504_parent_local", 5},
+               {"children",
+                nlohmann::json::array({
+                    nlohmann::json{{"name", "c0_src"}, {"module", "btb"}, {"model", "PROBE_BTB_504"}},
+                    nlohmann::json{{"name", "c0_src_shadow"},
+                                   {"module", "btb"},
+                                   {"model", "PROBE_BTB_504"},
+                                   {"t504_shared_knob", 1}},
+                })},
+           },
+           // c1 has no scope of its own: it sees the root values
+           nlohmann::json{{"name", "c1"}, {"module", "core"}, {"model", "PROBE_CORE_504"}},
+       })},
+  };
+
+  auto env_builder = champsim::modules::ModuleBuilder("t504_env", "ENVIRONMENT").add_parameter("config_json", config).add_parameter("cli_args",
+                                                                                                                                    nlohmann::json::object());
+  auto* env = champsim::modules::environment_module::create_instance(env_builder, static_cast<champsim::modules::environment_module*>(nullptr));
+  REQUIRE(env != nullptr);
+
+  auto cores = env->typed_view<champsim::modules::core_module>("core");
+  REQUIRE(cores.size() == 2);
+  auto& c0 = dynamic_cast<probe_core_504&>(cores.at(0).get());
+  auto& c1 = dynamic_cast<probe_core_504&>(cores.at(1).get());
+  REQUIRE(c0.children_.size() == 2);
+
+  SECTION("A bare top-level scalar is visible as a global")
+  {
+    REQUIRE(c1.seen_shared == 7);
+  }
+
+  SECTION("A root 'globals' block is equivalent to bare scalars")
+  {
+    REQUIRE(c0.seen_explicit == 11);
+    REQUIRE(c1.seen_explicit == 11);
+  }
+
+  SECTION("A module's 'globals' block shadows the root for itself and its subtree")
+  {
+    REQUIRE(c0.seen_shared == 9);
+    REQUIRE(c0.children_.at(0)->seen_shared == 9);
+    REQUIRE(c0.children_.at(0)->seen_inner == 3);
+  }
+
+  SECTION("A local parameter shadows every enclosing scope")
+  {
+    REQUIRE(c0.children_.at(1)->seen_shared == 1);
+  }
+
+  SECTION("Ordinary module parameters stay module-local")
+  {
+    REQUIRE(c0.children_.at(0)->seen_parent_local == -1);
+  }
+
+  SECTION("Scopes do not leak to siblings")
+  {
+    REQUIRE(c1.seen_shared == 7);
+  }
+}
