@@ -17,7 +17,6 @@
 #include <typeindex>
 #include <utility>
 #include <vector>
-#include <fmt/chrono.h>
 #include <fmt/core.h>
 
 #include "access_type.h"
@@ -62,6 +61,7 @@ long long lookup_multiplier(const std::string& suffix, std::initializer_list<std
 // which leaves a factor of two between it and the largest count.
 constexpr int max_value_bits = 62;
 const double max_value = std::ldexp(1.0, max_value_bits);
+const double max_seconds = max_value / static_cast<double>(champsim::chrono::seconds::base_per_unit);
 
 // ====== Individual type parsers ======
 
@@ -76,72 +76,49 @@ std::any parse_frequency(const json& val)
   auto multiplier = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}, {"T", 1000000000000LL}}, s));
   if (!(value > 0))
     throw std::invalid_argument("a frequency must be positive");
-  const auto period = std::round(1e12 / (value * multiplier));
-  if (period < 1)
-    throw std::invalid_argument("its period is shorter than a picosecond");
-  if (period >= max_value)
-    throw std::invalid_argument(fmt::format("its period is 2^{} picoseconds or longer", max_value_bits));
-  return champsim::chrono::picoseconds{static_cast<int64_t>(period)};
+  const auto period_seconds = 1 / (value * multiplier);
+  if (period_seconds >= max_seconds)
+    throw std::invalid_argument(fmt::format("its period is {} seconds or longer", max_seconds));
+  const champsim::chrono::picoseconds period{champsim::chrono::seconds{period_seconds}};
+  if (period == champsim::chrono::picoseconds::zero())
+    throw std::invalid_argument("its period is shorter than the finest unit of time");
+  return period;
 }
 
-// "time": "200n"  →  champsim::chrono::{pico,nano,micro,milli,}seconds
+// "time": "200n"  →  champsim::chrono::{pico,nano,micro,milli,}seconds, in the unit it is written in
 std::any parse_time(const json& val)
 {
   auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
-  auto picoseconds_per_unit = lookup_multiplier(suffix, {{"p", 1LL}, {"n", 1000LL}, {"u", 1000000LL}, {"m", 1000000000LL}, {"s", 1000000000000LL}}, s);
-  if (value < 0 || value * static_cast<double>(picoseconds_per_unit) >= max_value)
-    throw std::invalid_argument(fmt::format("a time cannot be negative or 2^{} picoseconds and above", max_value_bits));
-  // A whole number keeps its own unit. A fraction of a unit ("0.25n") is kept in picoseconds,
-  // scaled before it is rounded, so it is not rounded away.
-  if (const auto whole = static_cast<int64_t>(value); static_cast<double>(whole) == value) {
-    if (suffix == "n")
-      return champsim::chrono::nanoseconds{whole};
-    if (suffix == "u")
-      return champsim::chrono::microseconds{whole};
-    if (suffix == "m")
-      return champsim::chrono::milliseconds{whole};
-    if (suffix == "s")
-      return champsim::chrono::seconds{whole};
-    return champsim::chrono::picoseconds{whole};
-  }
-  return champsim::chrono::picoseconds{static_cast<int64_t>(std::round(value * static_cast<double>(picoseconds_per_unit)))};
+  auto units_per_second = lookup_multiplier(suffix, {{"p", 1000000000000LL}, {"n", 1000000000LL}, {"u", 1000000LL}, {"m", 1000LL}, {"s", 1LL}}, s);
+  if (value < 0 || value / static_cast<double>(units_per_second) >= max_seconds)
+    throw std::invalid_argument(fmt::format("a time cannot be negative or {} seconds and above", max_seconds));
+  // A whole number is scaled exactly. A fraction of a unit ("0.25n") is kept to the nearest base unit.
+  auto in_unit = [value](auto unit) -> std::any {
+    const auto whole = static_cast<int64_t>(value);
+    return static_cast<double>(whole) == value ? unit * whole : unit * value;
+  };
+  if (suffix == "n")
+    return in_unit(champsim::chrono::nanoseconds{1});
+  if (suffix == "u")
+    return in_unit(champsim::chrono::microseconds{1});
+  if (suffix == "m")
+    return in_unit(champsim::chrono::milliseconds{1});
+  if (suffix == "s")
+    return in_unit(champsim::chrono::seconds{1});
+  return in_unit(champsim::chrono::picoseconds{1});
 }
 
-// A time or size held in one unit can be read in any other, rounded to the nearest whole of the unit it is
-// read in: {"time": "1500p"} reads as 1500 picoseconds or 2 nanoseconds, {"bytes": "1536"} as 2 kibibytes.
-template <typename To, typename Rep, typename Period>
-To rounded_to(const std::chrono::duration<Rep, Period>& from)
-{
-  if (const auto to = std::chrono::duration_cast<To>(from); to == from)
-    return to; // a whole number of the requested unit, kept exact
-  return To{std::llround(std::chrono::duration<double, typename To::period>(from).count())};
-}
-
-template <typename To, typename Rep, typename Unit>
-To rounded_to(const champsim::data::size<Rep, Unit>& from)
-{
-  if (const To to{from}; to == from)
-    return to; // a whole number of the requested unit, kept exact
-  using per_unit = std::ratio_divide<Unit, typename To::unit>;
-  return To{std::llround(static_cast<double>(from.count()) * per_unit::num / per_unit::den)};
-}
-
+// A time or size held in one unit can be read in any other: {"time": "1500p"} reads as 1500 picoseconds or 1.5 nanoseconds.
 template <typename... Units>
 bool register_unit_conversions()
 {
   auto into = [](auto to) {
     auto from = [](auto from_unit) {
-      champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(decltype(to))}].push_back(
-          [](const std::any& stored, std::string& note) -> std::any {
-            const auto* held = std::any_cast<decltype(from_unit)>(&stored);
-            if (held == nullptr)
-              return {};
-            const auto read = rounded_to<decltype(to)>(*held);
-            if (!(read == *held))
-              note = fmt::format("{} is read as {}, the nearest whole of the unit the module reads", *held, read);
-            return read;
-          });
+      champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(decltype(to))}].push_back([](const std::any& stored) -> std::any {
+        const auto* held = std::any_cast<decltype(from_unit)>(&stored);
+        return held == nullptr ? std::any{} : std::any{decltype(to){*held}};
+      });
     };
     (from(Units{}), ...);
   };

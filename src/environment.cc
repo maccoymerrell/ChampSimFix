@@ -389,8 +389,8 @@ champsim::environment::environment(ModuleBuilder builder)
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();
     ps_rep max_ps = 0;
     for (const champsim::operable& op : typed_view<champsim::operable>("operable")) {
-      min_ps = std::min(min_ps, op.clock_period.count());
-      max_ps = std::max(max_ps, op.clock_period.count());
+      min_ps = std::min(min_ps, op.clock_period.to<ps_rep>());
+      max_ps = std::max(max_ps, op.clock_period.to<ps_rep>());
     }
     if (max_ps > 0) {
       deadlock_cycles_ = deadlock_cycles_for(max_ps, min_ps);

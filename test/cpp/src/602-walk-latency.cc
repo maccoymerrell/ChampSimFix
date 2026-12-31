@@ -14,7 +14,7 @@ SCENARIO("The issued steps incur appropriate latencies")
   {
     constexpr std::size_t vmem_levels = 5;
     champsim::address access_address{0xdeadbeef};
-    constexpr std::chrono::nanoseconds penalty{640};
+    constexpr champsim::chrono::nanoseconds penalty{640};
     MEMORY_CONTROLLER dram{champsim::modules::ModuleBuilder{"t602_dram", "DEFAULT_MEMORY_CONTROLLER", champsim::defaults::default_memory_controller()}};
     VirtualMemory vmem{champsim::modules::ModuleBuilder{"t602_vmem", "DEFAULT_VMEM", champsim::defaults::default_vmem()}
         .add_parameter("page_table_levels", static_cast<std::size_t>(vmem_levels))

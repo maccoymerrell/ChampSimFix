@@ -37,10 +37,10 @@ namespace
 // How many channel widths make up a block. A channel is at least a byte wide and cannot be wider than a block.
 auto widths_per_block(const champsim::modules::ModuleBuilder& builder, unsigned block_size, champsim::data::bytes channel_width)
 {
-  if (channel_width.count() < 1 || channel_width.count() > block_size) {
+  if (channel_width.to<long long>() < 1 || channel_width.to<long long>() > block_size) {
     builder.bad_parameter("channel_width", "must be at least one byte and not larger than block_size");
   }
-  return block_size / channel_width.count();
+  return block_size / channel_width.to<long long>();
 }
 } // namespace
 
@@ -75,7 +75,7 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
         builder.get_parameter<champsim::chrono::microseconds>("refresh_period"), builder.get_parameter<std::size_t>("refreshes_per_period"),
         channel_width, builder.get_parameter<std::size_t>("rq_size"), builder.get_parameter<std::size_t>("wq_size"), address_mapping);
     if (channels.back().tREF <= champsim::chrono::clock::duration::zero()) {
-      builder.bad_parameter("refresh_period", "must be at least one microsecond for each of the refreshes_per_period");
+      builder.bad_parameter("refresh_period", "must be positive");
     }
   }
 }
@@ -86,12 +86,10 @@ DRAM_CHANNEL::DRAM_CHANNEL(champsim::chrono::picoseconds dbus_period, champsim::
     : champsim::operable(mc_period), address_mapping(addr_mapper), WQ{wq_size}, RQ{rq_size}, channel_width(width),
       DRAM_ROWS_PER_REFRESH(address_mapping.rows() / refreshes_per_period), tRP(n_rp * mc_period), tRCD(n_rcd * mc_period), tCAS(n_cas * mc_period),
       tRAS(n_ras * mc_period), tREF(refresh_period / refreshes_per_period),
-      tRFC(std::chrono::duration_cast<champsim::chrono::clock::duration>(
-          std::sqrt(champsim::data::bits_per_byte * (double)champsim::data::gibibytes{density()}.count()) * mc_period * n_ras)),
+      tRFC(std::sqrt(champsim::data::bits_per_byte * champsim::data::gibibytes{density()}.to<double>()) * mc_period * n_ras),
       DRAM_DBUS_TURN_AROUND_TIME(tRAS),
-      DRAM_DBUS_RETURN_TIME(std::chrono::duration_cast<champsim::chrono::clock::duration>(dbus_period * address_mapping.prefetch_size)),
-      DRAM_DBUS_BANKGROUP_STALL(
-          std::chrono::duration_cast<champsim::chrono::clock::duration>((dbus_period * std::max(address_mapping.prefetch_size / 3, std::size_t{1})))),
+      DRAM_DBUS_RETURN_TIME(dbus_period * address_mapping.prefetch_size),
+      DRAM_DBUS_BANKGROUP_STALL(dbus_period * std::max(address_mapping.prefetch_size / 3, std::size_t{1})),
       data_bus_period(dbus_period)
 {
   request_array_type br(address_mapping.ranks() * address_mapping.banks() * address_mapping.bankgroups());
@@ -106,7 +104,7 @@ DRAM_ADDRESS_MAPPING::DRAM_ADDRESS_MAPPING(champsim::data::bytes channel_width_,
   // assert prefetch size is not zero
   assert(prefetch_size != 0);
   // burst size well-formed: channel_width * prefetch_size is a power of 2
-  assert(champsim::is_power_of_2(channel_width_.count() * prefetch_size));
+  assert(champsim::is_power_of_2(channel_width_.to<std::size_t>() * prefetch_size));
 
   // mapping sanity check
   assert(columns() >= 1 && columns() == columns_);
@@ -127,7 +125,7 @@ auto DRAM_ADDRESS_MAPPING::make_slicer(champsim::data::bytes channel_width, std:
   params.at(SLICER_BANK_IDX) = banks;
   params.at(SLICER_BANKGROUP_IDX) = bankgroups;
   params.at(SLICER_CHANNEL_IDX) = channels;
-  params.at(SLICER_OFFSET_IDX) = channel_width.count() * pref_size;
+  params.at(SLICER_OFFSET_IDX) = channel_width.to<std::size_t>() * pref_size;
   return std::apply([](auto... p) { return champsim::make_contiguous_extent_set(0, champsim::lg2(p)...); }, params);
 }
 
@@ -457,7 +455,6 @@ long DRAM_CHANNEL::service_packet(DRAM_CHANNEL::queue_type::iterator pkt)
 void MEMORY_CONTROLLER::initialize()
 {
   using namespace champsim::data::data_literals;
-  using namespace std::literals::chrono_literals;
   auto sz = this->size();
   if (champsim::data::gibibytes gb_sz{sz}; gb_sz > 1_GiB) {
     fmt::print("Off-chip DRAM Size: {}", gb_sz);
@@ -468,8 +465,8 @@ void MEMORY_CONTROLLER::initialize()
   } else {
     fmt::print("Off-chip DRAM Size: {}", sz);
   }
-  fmt::print(" Channels: {} Width: {}-bit Data Rate: {} MT/s\n", std::size(channels), champsim::data::bits_per_byte * channel_width.count(),
-             1us / (data_bus_period));
+  fmt::print(" Channels: {} Width: {}-bit Data Rate: {} MT/s\n", std::size(channels), champsim::data::bits_per_byte * channel_width.to<long long>(),
+             champsim::chrono::microseconds{1} / data_bus_period);
 }
 
 void DRAM_CHANNEL::initialize() {}

@@ -69,7 +69,7 @@ int64_t parse_size_value(const json& val)
   try {
     std::any size;
     champsim::type_registry::convert({{"bytes", s}}, size);
-    return std::any_cast<champsim::data::bytes>(size).count();
+    return std::any_cast<champsim::data::bytes>(size).to<int64_t>();
   } catch (const std::exception& e) {
     fmt::print("[LEGACY_ENVIRONMENT] ERROR: cannot read the size {}: {}\n", val.dump(), e.what());
     std::exit(-1);
