@@ -177,6 +177,11 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   // ENVIRONMENT and LEGACY_ENVIRONMENT paths share the same global Heartbeat
   // listener defined in inc/event_listeners.h, so the field is honored
   // regardless of which environment model the config selects.
+  if (const auto frequency = config_json.find("heartbeat_frequency");
+      frequency != config_json.end() && (!champsim::type_registry::is_count(*frequency) || frequency->get<uint64_t>() < 1)) {
+    fmt::print("ERROR: the configuration's \"heartbeat_frequency\" must be a whole number of at least 1\n");
+    return -1;
+  }
   if (config_json.contains("heartbeat_frequency")) {
     std::get<Heartbeat>(listeners).cycles_between_printouts = config_json.value("heartbeat_frequency", uint64_t{10000000});
   }
