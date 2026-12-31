@@ -669,6 +669,22 @@ DRAM_CHANNEL::request_type::request_type(const champsim::request& req)
   origin = req.origin;
 }
 
+void DRAM_CHANNEL::resync_counters()
+{
+  auto occupied = [](const auto& entry) {
+    return entry.has_value();
+  };
+  auto unchecked = [](const auto& entry) {
+    return entry.has_value() && !entry->forward_checked;
+  };
+  rq_occupancy_ct = std::count_if(std::cbegin(RQ), std::cend(RQ), occupied);
+  wq_occupancy_ct = std::count_if(std::cbegin(WQ), std::cend(WQ), occupied);
+  rq_unchecked_ct = std::count_if(std::cbegin(RQ), std::cend(RQ), unchecked);
+  wq_unchecked_ct = std::count_if(std::cbegin(WQ), std::cend(WQ), unchecked);
+  valid_bank_count = std::count_if(std::cbegin(bank_request), std::cend(bank_request), [](const auto& b) { return b.valid; });
+  refresh_pending_banks = std::count_if(std::cbegin(bank_request), std::cend(bank_request), [](const auto& b) { return b.need_refresh || b.under_refresh; });
+}
+
 bool DRAM_CHANNEL::insert_rq(request_type entry)
 {
   if (auto rq_it = std::find_if_not(std::begin(RQ), std::end(RQ), [](const auto& pkt) { return pkt.has_value(); }); rq_it != std::end(RQ)) {

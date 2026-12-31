@@ -138,6 +138,7 @@ public:
   // Inspection
   const champsim::ring_buffer<ooo_model_instr>& rob() const { return ROB; }
   const std::vector<std::optional<LSQ_ENTRY>>& lq() const { return LQ; }
+  const champsim::ring_buffer<LSQ_ENTRY>& sq() const { return SQ; }
   const champsim::ring_buffer<ooo_model_instr>& ifetch_buffer() const { return IFETCH_BUFFER; }
 
   // Apply an arbitrary mutation, then re-derive all dependent bookkeeping.
@@ -147,6 +148,18 @@ public:
   {
     std::forward<F>(fn)(ROB);
     resync_rob_bookkeeping();
+  }
+  template <typename F>
+  void modify_lq(F&& fn)
+  {
+    std::forward<F>(fn)(LQ);
+    resync_lq_bookkeeping();
+  }
+  template <typename F>
+  void modify_sq(F&& fn)
+  {
+    std::forward<F>(fn)(SQ);
+    resync_sq_bookkeeping();
   }
   template <typename F>
   void modify_ifetch_buffer(F&& fn)
@@ -374,6 +387,15 @@ private:
     }
   }
 
+  void resync_sq_bookkeeping()
+  {
+    sq_store_index_.clear();
+    for (auto& sq_entry : SQ) {
+      sq_store_index_[sq_entry.virtual_address.to<uint64_t>()].push_back(&sq_entry);
+    }
+    rebuild_rob_mem_handles();
+  }
+
   void resync_ifetch_bookkeeping()
   {
     ifetch_dib_checked_ = 0;
@@ -411,6 +433,34 @@ private:
     }
     exec_stage_clean_ = false;
     complete_stage_clean_ = false;
+    rebuild_rob_mem_handles();
+  }
+
+  void resync_lq_bookkeeping()
+  {
+    lq_occupied_.assign((std::size(LQ) + 63) / 64, 0);
+    lq_unissued_.assign((std::size(LQ) + 63) / 64, 0);
+    lq_ready_.assign((std::size(LQ) + 63) / 64, 0);
+    lq_pending_ready_.clear();
+    hmr_block_index_.clear();
+    lq_free_slots_ = static_cast<long>(std::size(LQ));
+    for (std::size_t idx = 0; idx < std::size(LQ); ++idx) {
+      if (LQ[idx].has_value()) {
+        lq_set_occupied(idx);
+        if (LQ[idx]->fetch_issued) {
+          hmr_block_index_[hmr_block_key(LQ[idx]->virtual_address)].push_back(static_cast<uint32_t>(idx));
+        }
+        if (!(LQ[idx]->forwarding_store_id == std::numeric_limits<uint64_t>::max() && !LQ[idx]->fetch_issued)) {
+          lq_clear_unissued(idx);
+        } else if (LQ[idx]->ready_time < current_time) {
+          lq_ready_[idx >> 6] |= (uint64_t{1} << (idx & 63));
+        } else {
+          lq_pending_ready_.emplace_back(LQ[idx]->ready_time, static_cast<uint32_t>(idx));
+        }
+      }
+    }
+    // promotion pops from the front in time order
+    std::sort(std::begin(lq_pending_ready_), std::end(lq_pending_ready_));
     rebuild_rob_mem_handles();
   }
 

@@ -430,6 +430,10 @@ void CACHE::admit_tag_check(tag_lookup_type&& entry)
   } else {
     // Already translated (or a non-translating cache such as a TLB): the tag
     // check is timed from admission, event_cycle already == now + HIT_LATENCY.
+    if (!entry.is_translated) {
+      fmt::print("[MODULE] [{}] ERROR: the cache received a request that needs translation, but it has no lower_translate\n", NAME);
+      std::exit(-1);
+    }
     inflight_tag_check.push_back_grow(std::move(entry));
   }
 }
