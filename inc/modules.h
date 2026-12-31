@@ -93,8 +93,9 @@ private:
   std::vector<scope_frame_type> scope_frames_;
   std::map<std::string, std::vector<ModuleBuilder>> submodules_; // keyed by interface type
   // The interfaces whose submodules have been asked for, shared by every copy of this builder so the
-  // environment that wrote the builder can see what the module built from a copy consumed.
-  std::shared_ptr<std::set<std::string>> requested_submodules_ = std::make_shared<std::set<std::string>>();
+  // environment that wrote the builder can see what the module built from a copy consumed. A builder
+  // has one from the moment it is given a submodule.
+  std::shared_ptr<std::set<std::string>> requested_submodules_;
   std::string module_name = "";
   std::string model = "";
   std::any parent = nullptr;
@@ -387,6 +388,8 @@ public:
   // Add a submodule builder under the given interface type.
   ModuleBuilder& add_submodule(const std::string& interface_type, ModuleBuilder sub_builder)
   {
+    if (requested_submodules_ == nullptr)
+      requested_submodules_ = std::make_shared<std::set<std::string>>();
     submodules_[interface_type].push_back(std::move(sub_builder));
     return *this;
   }
@@ -408,7 +411,8 @@ public:
   const std::vector<ModuleBuilder>& get_submodules(const std::string& interface_type, bool optional = false) const
   {
     static const std::vector<ModuleBuilder> empty;
-    requested_submodules_->insert(interface_type);
+    if (requested_submodules_ != nullptr)
+      requested_submodules_->insert(interface_type);
     auto it = submodules_.find(interface_type);
     if (it != submodules_.end() && !it->second.empty())
       return it->second;
@@ -463,8 +467,13 @@ public:
     return result;
   }
 
-  // Get the full submodule map (read-only).
-  const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const { return submodules_; }
+  // Get the full submodule map (read-only). This asks for the submodules of every interface.
+  const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const
+  {
+    for (const auto& [iface, subs] : submodules_)
+      requested_submodules_->insert(iface);
+    return submodules_;
+  }
 
   ModuleBuilder() {}
   ModuleBuilder(std::string name_, std::string model_, ModuleBuilder defaults = ModuleBuilder{}) : module_name(name_), model(model_)
@@ -475,6 +484,7 @@ public:
       }
     }
     if (!defaults.submodules_.empty()) {
+      requested_submodules_ = std::make_shared<std::set<std::string>>();
       for (auto& [iface, subs] : defaults.submodules_) {
         submodules_[iface] = subs;
       }
@@ -730,7 +740,7 @@ public:
         ModuleBuilder::append_dump_log(line);
         fmt::print("{}", line);
         // Print submodule info keyed by interface type
-        for (const auto& [iface, subs] : builder.get_all_submodules()) {
+        for (const auto& [iface, subs] : builder.submodules_) { // listing them for the dump is not asking for them
           std::vector<std::string> names;
           for (const auto& sub : subs) {
             names.push_back(sub.get_name());
