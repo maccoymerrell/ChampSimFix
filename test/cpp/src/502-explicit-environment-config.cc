@@ -27,7 +27,7 @@ json load_config(const std::string& filename) {
   // CLI $trace variables (so the configurations.yml workflow can validate
   // them via bin/champsim). 502 doesn't run main.cc, so we replace any
   // instruction_producer children on cores with a NULL_INSTRUCTION_PRODUCER mock —
-  // satisfying the now-required submodule without depending on CLI args.
+  // satisfying the required submodule without depending on CLI args.
   if (config.contains("children")) {
     int idx = 0;
     for (auto& child : config["children"]) {

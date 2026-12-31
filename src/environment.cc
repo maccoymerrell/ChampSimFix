@@ -1,6 +1,11 @@
 /*
- * Explicit environment: builds the module hierarchy from hierarchical JSON; "@name"
- * refs resolve in declaration order. Fully generic — no interface/model names hardcoded.
+ * Explicit environment implementation for ChampSim.
+ * Reads a hierarchical JSON configuration where each module explicitly specifies
+ * its name, interface type ("module"), and model ("model"). References to other
+ * modules use "@name" syntax and are resolved in declaration order.
+ *
+ * This implementation is fully generic: no interface types or module names are
+ * hardcoded. Any registered interface and model will work without alteration.
  */
 
 #include "environment.h"
@@ -101,6 +106,73 @@ void substitute_variables(json& node, const json& root, const json& cli_args, co
   }
 }
 
+[[noreturn]] void malformed(const std::string& where, const std::string& problem)
+{
+  fmt::print("[ENVIRONMENT] ERROR: {}: {}\n", where, problem);
+  std::exit(-1);
+}
+
+// A module declaration has a name, an interface and a model, all strings, and may list children.
+// Every name in the configuration is used once.
+void check_module_declarations(const json& children, const std::string& where, std::set<std::string>& names)
+{
+  if (!children.is_array()) {
+    malformed(where, "\"children\" must be a list of module declarations");
+  }
+  for (std::size_t i = 0; i < children.size(); ++i) {
+    const auto& node = children[i];
+    auto here = fmt::format("{} children[{}]", where, i);
+    if (!node.is_object()) {
+      malformed(here, "a module declaration must be an object");
+    }
+    for (const auto* key : {"name", "module", "model"}) {
+      if (!node.contains(key) || !node[key].is_string() || node[key].get<std::string>().empty()) {
+        malformed(here, fmt::format("a module declaration needs \"{}\", a non-empty string", key));
+      }
+    }
+    here = fmt::format("'{}'", node["name"].get<std::string>());
+    if (!names.insert(node["name"].get<std::string>()).second) {
+      malformed(here, "this name is used by more than one module");
+    }
+    if (node.contains("globals") && !node["globals"].is_object()) {
+      malformed(here, "\"globals\" must be an object");
+    }
+    if (node.contains("children")) {
+      check_module_declarations(node["children"], here, names);
+    }
+  }
+}
+
+// The root keys the environment reads itself.
+void check_root(const json& config)
+{
+  const auto is_count = [](const json& value) { return value.is_number_unsigned(); };
+  const auto is_power_of_two = [is_count](const json& value) {
+    return is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
+  };
+  const std::string where{"the root"};
+  if (!config.contains("children")) {
+    malformed(where, "the configuration must contain a \"children\" list");
+  }
+  if (config.contains("block_size") && (!is_power_of_two(config["block_size"]) || config["block_size"].get<uint64_t>() < 2)) {
+    malformed(where, "\"block_size\" must be a power of two, in bytes");
+  }
+  if (config.contains("page_size")
+      && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64}))) {
+    malformed(where, "\"page_size\" must be a power of two, in bytes, and larger than a block");
+  }
+  for (const auto* key : {"num_consumers", "num_producer_groups"}) {
+    if (config.contains(key) && !is_count(config[key])) {
+      malformed(where, fmt::format("\"{}\" must be a whole number that is not negative", key));
+    }
+  }
+  if (config.contains("globals") && !config["globals"].is_object()) {
+    malformed(where, "\"globals\" must be an object");
+  }
+  std::set<std::string> names;
+  check_module_declarations(config["children"], where, names);
+}
+
 // Add one JSON parameter. Env handles only structural cases (null skip, @-ref);
 // everything else flows through type_registry::try_convert, so new types are registry-only.
 void add_param(ModuleBuilder& builder, const std::string& key, const json& val, const std::string& mod_name,
@@ -147,7 +219,8 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
       auto to_module_lifecycle = interface_registry::get_to_module_lifecycle(ref_ifaces[i]);
       auto* lifecycle = to_module_lifecycle ? to_module_lifecycle(refs[i]) : nullptr;
       if (lifecycle == nullptr) {
-        fmt::print("[ENVIRONMENT] ERROR: mixed-interface @-reference array '{}' of '{}' has a member that is not a module_lifecycle\n", key, mod_name);
+        fmt::print("[ENVIRONMENT] ERROR: mixed-interface @-reference array '{}' of '{}' has a member that is not a module_lifecycle: {}\n", key, mod_name,
+                   val[i].get<std::string>());
         std::exit(-1);
       }
       module_lifecycles.push_back(lifecycle);
@@ -163,7 +236,9 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
   }
 }
 
-// Populate a ModuleBuilder from a JSON node (full type support + recursive children).
+// Populate a ModuleBuilder with parameters from a JSON node, with full type
+// support (typed objects, @-references, arrays, scalars) and recursive children.
+// This handles arbitrary nesting depth for submodules.
 void populate_builder(const json& node, ModuleBuilder& builder, const std::map<std::string, std::any>& modules_by_name,
                       const std::map<std::string, std::string>& module_interfaces, std::vector<ModuleBuilder::scope_frame_type> frames)
 {
@@ -190,10 +265,6 @@ void populate_builder(const json& node, ModuleBuilder& builder, const std::map<s
   // Recursively handle nested children as submodules
   if (node.contains("children")) {
     for (auto& sub : node["children"]) {
-      if (!sub.contains("name") || !sub.contains("module") || !sub.contains("model")) {
-        fmt::print("[ENVIRONMENT] ERROR: submodule of '{}' missing 'name', 'module', or 'model'\n", name);
-        std::exit(-1);
-      }
       std::string sub_iface = sub["module"].get<std::string>();
       std::string sub_name = sub["name"].get<std::string>();
       std::string sub_model = sub["model"].get<std::string>();
@@ -207,6 +278,7 @@ void populate_builder(const json& node, ModuleBuilder& builder, const std::map<s
 
 } // anonymous namespace
 
+// Register as "ENVIRONMENT"
 static environment_module::register_module<champsim::environment> explicit_env_register("ENVIRONMENT");
 
 champsim::environment::environment(ModuleBuilder builder)
@@ -218,14 +290,10 @@ champsim::environment::environment(ModuleBuilder builder)
     const json as_written = config;
     substitute_variables(config, as_written, cli_args, "the root");
   }
+  check_root(config);
 
   block_size_ = config.value("block_size", 64u);
   page_size_ = config.value("page_size", 4096u);
-
-  if (!config.contains("children")) {
-    fmt::print("[ENVIRONMENT] ERROR: config must contain a 'children' array\n");
-    std::exit(-1);
-  }
 
   auto& children = config["children"];
 
@@ -243,7 +311,8 @@ champsim::environment::environment(ModuleBuilder builder)
     if (modules::interface_registry::model_is_producer(module_key, model_key)) {
       ++num_producers;
       // Labeled producers share one id per distinct "producer_group" label; unlabeled get their own.
-      const auto label = node.value("producer_group", "");
+      const auto label_it = node.find("producer_group");
+      const auto label = label_it == node.end() ? std::string{} : label_it->is_string() ? label_it->get<std::string>() : label_it->dump();
       if (label.empty() || producer_group_labels_seen.insert(label).second) {
         ++num_producer_groups;
       }
@@ -299,19 +368,9 @@ champsim::environment::environment(ModuleBuilder builder)
   champsim::refresh_address_extents();
 
   for (auto& child : children) {
-    if (!child.contains("name") || !child.contains("module") || !child.contains("model")) {
-      fmt::print("[ENVIRONMENT] ERROR: each child must have 'name', 'module', and 'model'\n");
-      std::exit(-1);
-    }
-
     std::string name = child["name"].get<std::string>();
     std::string iface = child["module"].get<std::string>();
     std::string model = child["model"].get<std::string>();
-
-    if (modules_by_name_.count(name) != 0U) {
-      fmt::print("[ENVIRONMENT] ERROR: duplicate module name '{}'\n", name);
-      std::exit(-1);
-    }
 
     auto mod_builder = ModuleBuilder{name, model};
 
@@ -321,6 +380,7 @@ champsim::environment::environment(ModuleBuilder builder)
     // views; top-level module registered below, preserving declaration order.
     mod_builder.set_owner_of_submodules(this);
 
+    // Create the module via the interface registry
     std::any typed_ptr = interface_registry::create(iface, mod_builder, static_cast<environment_module*>(this));
     if (auto unbuilt = mod_builder.unrequested_submodules(); !unbuilt.empty()) {
       fmt::print("[ENVIRONMENT] ERROR: children declared under an interface their parent does not build ({})\n", fmt::join(unbuilt, "; "));
@@ -330,12 +390,15 @@ champsim::environment::environment(ModuleBuilder builder)
     module_interfaces_[name] = iface;
     builder_params_[name] = mod_builder;
 
+    // Store in the type-indexed collection
     modules_by_type_[iface].push_back(typed_ptr);
     module_order_.emplace_back(name, iface);
   }
 
-  // Deadlock threshold from parameter types: sum of all picosecond latencies / min
-  // (the time quantum) = worst-case cycles, floored at 500.
+  // Compute deadlock threshold purely from parameter types.
+  // Every champsim::chrono::picoseconds parameter is a time value; the minimum
+  // is the time quantum and the sum of all latencies is the worst-case total.
+  // sum/min gives worst-case cycles, floored at 500.
   {
     using ps_rep = champsim::chrono::picoseconds::rep;
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();

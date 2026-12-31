@@ -98,10 +98,7 @@ TEST_CASE("The heartbeat prints cumulative and heartbeat IPC correctly after a p
         emit_progress(cpu0, total, static_cast<uint64_t>(i));
     }
 
-    std::string res = capture.str();
-    std::vector<std::string> lines;
-    std::istringstream stream{res};
-    for (std::string line; std::getline(stream, line);) lines.push_back(line);
+    auto lines = split_lines(capture.str());
 
     REQUIRE(lines.size() == 3);
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 10000000 cycles: 2499999 heartbeat IPC: 4 cumulative IPC: 4 "));
@@ -126,10 +123,7 @@ TEST_CASE("The heartbeat tracks each consumer independently") {
         }
     }
 
-    std::string res = capture.str();
-    std::vector<std::string> lines;
-    std::istringstream stream{res};
-    for (std::string line; std::getline(stream, line);) lines.push_back(line);
+    auto lines = split_lines(capture.str());
 
     REQUIRE(lines.size() == 4);
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 10000000 cycles: 4999999 heartbeat IPC: 2 cumulative IPC: 2 "));
@@ -224,10 +218,7 @@ TEST_CASE("The heartbeat baseline advances by whole intervals when progress over
         emit_progress(cpu0, total, static_cast<uint64_t>(i));
     }
 
-    std::string res = capture.str();
-    std::vector<std::string> lines;
-    std::istringstream stream{res};
-    for (std::string line; std::getline(stream, line);) lines.push_back(line);
+    auto lines = split_lines(capture.str());
 
     REQUIRE(lines.size() == 6);
     REQUIRE_THAT(lines[0], Catch::Matchers::StartsWith("Heartbeat CPU 0 instructions: 12 "));

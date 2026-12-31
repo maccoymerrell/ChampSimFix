@@ -57,7 +57,7 @@ long O3_CPU::operate()
   progress += fetch_instruction(); // fetch
   progress += check_dib();
   initialize_instruction();
-  fill_from_producers(); // refill after the drain (matches develop's do_cycle feed)
+  fill_from_producers(); // refill after the drain
 
   return progress;
 }

@@ -33,7 +33,7 @@ SCENARIO("The page table steps have correct offsets") {
 
     uut._begin_phase(false);
 
-    //uint64_t addr = (0xffff'ffff'ffe0'0000 | ((3*(level+1)) << log2_page_size)) << (level * 9);
+    //uint64_t addr = (0xffff'ffff'ffe0'0000 | ((3*(level+1)) << LOG2_PAGE_SIZE)) << (level * 9);
 
     //level 1 -> 12 bits
     //level 2 -> 21 bits

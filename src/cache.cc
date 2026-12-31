@@ -960,6 +960,8 @@ void CACHE::begin_phase(bool /*warmup*/)
   }
 }
 
+void CACHE::end_phase(champsim::stat_report& out) { format_stats(sim_stats, out); }
+
 void CACHE::end_simulation()
 {
   impl_prefetcher_final_stats();
@@ -1003,8 +1005,6 @@ void CACHE::print_deadlock()
   }
 }
 // LCOV_EXCL_STOP
-
-void CACHE::end_phase(champsim::stat_report& out) { format_stats(sim_stats, out); }
 
 void champsim::modules::cache_module::format_stats(const stats_type& stats, champsim::stat_report& out)
 {
@@ -1091,8 +1091,8 @@ void champsim::modules::cache_module::format_stats(const stats_type& stats, cham
     std::vector<misses_value_type> miss_vec;
     std::vector<miss_merge_value_type> miss_merge_vec;
 
-    // One entry per consumer, at the consumer's index, as develop wrote one per CPU: a cache only
-    // one core reaches still reports a place for each of them.
+    // One entry per consumer, at the consumer's index: a cache only one core reaches still reports
+    // a place for each of them.
     for (std::size_t cpu = 0; cpu < num_consumers; ++cpu) {
       hit_vec.push_back(stats.hits.value_or(std::pair{type, cpu}, hits_value_type{}));
       miss_vec.push_back(stats.misses.value_or(std::pair{type, cpu}, misses_value_type{}));

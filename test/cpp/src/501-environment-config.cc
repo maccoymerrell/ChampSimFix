@@ -12,7 +12,7 @@ using champsim::modules::ModuleBuilder;
 namespace {
 // Helper to build an environment from a JSON config. Tells the legacy env to
 // attach a NULL_INSTRUCTION_PRODUCER (registered as a test mock — see
-// null_instruction_producer_mock.cc) on every core so the now-required
+// null_instruction_producer_mock.cc) on every core so the required
 // instruction_producer submodule is satisfied without any real trace file.
 champsim::modules::environment_module* make_env(const json& config) {
   auto builder = ModuleBuilder{"test_env", "LEGACY_ENVIRONMENT"};

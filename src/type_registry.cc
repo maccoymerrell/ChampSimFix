@@ -68,6 +68,8 @@ std::any parse_frequency(const json& val)
     std::exit(-1);
   }
   auto ps = static_cast<int64_t>(std::round(1e12 / (value * multiplier)));
+  if (ps <= 0)
+    throw std::invalid_argument("its period is shorter than a picosecond");
   return champsim::chrono::picoseconds{ps};
 }
 
@@ -76,6 +78,8 @@ std::any parse_time(const json& val)
 {
   auto s = val.get<std::string>();
   auto [value, suffix] = parse_number_and_suffix(s);
+  if (value < 0)
+    throw std::invalid_argument("a time cannot be negative");
   auto int_val = static_cast<int64_t>(std::round(value));
   // A whole number keeps its own unit. A fraction of a unit ("0.25n") is kept in picoseconds,
   // scaled before it is rounded, so it is not rounded away.
@@ -139,6 +143,17 @@ const duration_conversions<champsim::chrono::picoseconds, champsim::chrono::nano
                            champsim::chrono::seconds>
     reg_duration_conversions;
 
+// A whole number can be read as a string, so a label (a producer group, say) may be a number.
+const bool reg_string_from_integer = [] {
+  champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(std::string)}].push_back([](const std::any& stored) -> std::any {
+    long long number{};
+    if (stored.type() == typeid(bool) || stored.type() == typeid(float) || stored.type() == typeid(double) || !champsim::numeric_any_cast(stored, number))
+      return {};
+    return std::to_string(number);
+  });
+  return true;
+}();
+
 // "bytes": "2Mi"  →  champsim::data::bytes (always stored as bytes base unit)
 std::any parse_bytes(const json& val)
 {
@@ -154,6 +169,8 @@ std::any parse_bytes(const json& val)
                                  {"G", 1000000000LL},
                                  {"T", 1000000000000LL}},
                                 s);
+  if (value < 0 || value * static_cast<double>(mult) >= std::ldexp(1.0, 62))
+    throw std::invalid_argument("a size in bytes cannot be negative or 2^62 and above");
   // Scale, then round: "1.5Ki" is 1536 bytes.
   return champsim::data::bytes{static_cast<long long>(std::round(value * static_cast<double>(mult)))};
 }
@@ -164,17 +181,26 @@ std::any parse_bits(const json& val)
   auto s = val.get<std::string>();
   auto [value, suffix] = parse_number_and_suffix(s);
   auto mult = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}}, s));
+  if (value < 0 || value * mult >= std::ldexp(1.0, 62))
+    throw std::invalid_argument("a number of bits cannot be negative or 2^62 and above");
   return champsim::data::bits{static_cast<unsigned long long>(std::round(value * mult))};
 }
 
 // "bandwidth": 2  →  champsim::bandwidth::maximum_type
-std::any parse_bandwidth(const json& val) { return champsim::bandwidth::maximum_type{val.get<long long>()}; }
+std::any parse_bandwidth(const json& val)
+{
+  if (!val.is_number_integer() || val.get<long long>() < 0)
+    throw std::invalid_argument("a bandwidth is a whole number that is not negative");
+  return champsim::bandwidth::maximum_type{val.get<long long>()};
+}
 
 // "optional_uint64": 42 | null  →  std::optional<uint64_t>
 std::any parse_optional_uint64(const json& val)
 {
   if (val.is_null())
     return std::optional<uint64_t>{};
+  if (!val.is_number_integer() || (!val.is_number_unsigned() && val.get<long long>() < 0))
+    throw std::invalid_argument("expected null or a whole number that is not negative");
   return std::optional<uint64_t>{val.get<uint64_t>()};
 }
 
@@ -185,6 +211,8 @@ std::any parse_null_pointer(const json& val) { return champsim::modules::interfa
 std::any parse_access_types(const json& val)
 {
   std::vector<access_type> result;
+  if (!val.is_array())
+    throw std::invalid_argument("expected a list of access type names");
   for (auto& elem : val) {
     auto at = access_type_from_string(elem.get<std::string>());
     if (at == access_type::NUM_TYPES)

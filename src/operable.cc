@@ -16,9 +16,18 @@
 
 #include "operable.h"
 
+#include <cstdlib>
+#include <fmt/core.h>
+
 champsim::operable::operable() : operable(champsim::chrono::picoseconds{1}) {}
 
-champsim::operable::operable(champsim::chrono::picoseconds clock_period_) : clock_period(clock_period_) {}
+champsim::operable::operable(champsim::chrono::picoseconds clock_period_) : clock_period(clock_period_)
+{
+  if (clock_period <= champsim::chrono::picoseconds::zero()) {
+    fmt::print("ERROR: a clock period must be positive, got {} ps\n", clock_period.count());
+    std::exit(-1);
+  }
+}
 
 namespace
 {

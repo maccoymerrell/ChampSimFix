@@ -77,6 +77,7 @@ DRAM_ADDRESS_MAPPING::DRAM_ADDRESS_MAPPING(champsim::data::bytes channel_width_,
                                            std::size_t banks_, std::size_t columns_, std::size_t ranks_, std::size_t rows_)
     : address_slicer(make_slicer(channel_width_, pref_size_, channels_, bankgroups_, banks_, columns_, ranks_, rows_)), prefetch_size(pref_size_)
 {
+  // assert prefetch size is not zero
   assert(prefetch_size != 0);
   // burst size well-formed: channel_width * prefetch_size is a power of 2
   assert(champsim::is_power_of_2(channel_width_.count() * prefetch_size));
@@ -254,6 +255,7 @@ void DRAM_CHANNEL::schedule_refresh()
   if (!schedule_refresh && refresh_pending_banks == 0) {
     return;
   }
+  // if so, record stats
   if (schedule_refresh) {
     last_refresh = current_time;
     refresh_row += DRAM_ROWS_PER_REFRESH;
@@ -291,11 +293,12 @@ void DRAM_CHANNEL::schedule_refresh()
 
 void DRAM_CHANNEL::swap_write_mode()
 {
-  // Burst watermarks (WQ capacity is fixed at construction, so these are constants).
-  const std::size_t DRAM_WRITE_HIGH_WM = write_high_wm_;
-  const std::size_t DRAM_WRITE_LOW_WM = write_low_wm_;
+  // these values control when to send out a burst of writes
+  const std::size_t DRAM_WRITE_HIGH_WM = write_high_wm_; // 7/8th
+  const std::size_t DRAM_WRITE_LOW_WM = write_low_wm_;   // 6/8th
+  // const std::size_t MIN_DRAM_WRITES_PER_SWITCH = ((std::size(WQ) * 1) >> 2); // 1/4
 
-  // Maintained counters, not a per-cycle scan.
+  // Check queue occupancy
   auto wq_occu = static_cast<std::size_t>(wq_occupancy_ct);
   auto rq_occu = static_cast<std::size_t>(rq_occupancy_ct);
 
@@ -326,6 +329,7 @@ void DRAM_CHANNEL::swap_write_mode()
       dbus_cycle_available = current_time + DRAM_DBUS_TURN_AROUND_TIME;
     }
 
+    // Invert the mode
     write_mode = !write_mode;
   }
 }
@@ -347,6 +351,7 @@ long DRAM_CHANNEL::populate_dbus()
       // Bus is available
       // Put this request on the data bus
 
+      // get which bankgroup we are in
       auto op_bankgroup = iter_next_process->pkt->value().bankgroup_req_idx;
       auto bankgroup_ready_time = bankgroup_readytime[op_bankgroup];
 
@@ -507,6 +512,17 @@ void DRAM_CHANNEL::begin_phase(bool warmup)
     }
     active_request = std::end(bank_request);
     valid_bank_count = 0;
+  }
+}
+
+void MEMORY_CONTROLLER::end_phase(champsim::stat_report& out)
+{
+  out.line("");
+  out.line("DRAM Statistics");
+  std::size_t i = 0;
+  for (const auto& chan : channels) {
+    out.line("");
+    format_stats(chan.sim_stats, i++, out);
   }
 }
 
@@ -778,17 +794,6 @@ champsim::modules::memory_controller_module::stats_type MEMORY_CONTROLLER::get_s
     return channels[channel_no].sim_stats;
   } else {
     throw std::out_of_range("Channel number out of range");
-  }
-}
-
-void MEMORY_CONTROLLER::end_phase(champsim::stat_report& out)
-{
-  out.line("");
-  out.line("DRAM Statistics");
-  std::size_t i = 0;
-  for (const auto& chan : channels) {
-    out.line("");
-    format_stats(chan.sim_stats, i++, out);
   }
 }
 

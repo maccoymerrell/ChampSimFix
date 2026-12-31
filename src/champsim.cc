@@ -126,8 +126,7 @@ void assign_identities(modules::environment_module& env)
     std::exit(-1);
   }
 
-  // Warm each producer's page-table root in producer-id order, so physical page assignment is a pure function of config rather than runtime walk timing
-  // (matches historical construction-time order).
+  // Warm each producer's page-table root in producer-id order, so physical page assignment is a pure function of config rather than runtime walk timing.
   for (auto& vm : env.typed_view<modules::vmem_module>("vmem")) {
     for (uint32_t producer = 0; producer < next_producer_group; ++producer) {
       (void)vm.get().get_pte_pa(champsim::origin{champsim::origin::invalid_id, producer}, champsim::page_number{}, vm.get().get_pt_levels());
