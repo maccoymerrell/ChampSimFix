@@ -37,7 +37,11 @@ std::any converted_094(const json& written)
   return converted;
 }
 
-long long picoseconds_094(const json& written) { return typed_094<champsim::chrono::picoseconds>(written).count(); }
+// A time as a module reading picoseconds gets it, whatever unit it is held in
+long long picoseconds_094(const json& written)
+{
+  return ModuleBuilder{"t094_time", "none"}.add_raw_parameter("time", converted_094(written)).get_parameter<champsim::chrono::picoseconds>("time").count();
+}
 } // namespace
 
 TEST_CASE("numeric_any_fits tells whether a held number can be represented by the type a module reads")
@@ -237,7 +241,7 @@ TEST_CASE("The other typed values are read, and reject what they cannot hold")
   }
 }
 
-TEST_CASE("A time can be read in any unit it is a whole number of")
+TEST_CASE("A time can be read in any unit, rounded to the nearest whole of it")
 {
   ModuleBuilder builder{"t094_times", "none"};
   builder.add_raw_parameter("one_nanosecond", converted_094({{"time", "1n"}}));
@@ -254,6 +258,11 @@ TEST_CASE("A time can be read in any unit it is a whole number of")
   CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_microseconds").count() == 64000);
   CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_seconds").count() == 64000);
   CHECK(builder.get_parameter<champsim::chrono::picoseconds>("stored_in_nanoseconds").count() == 3000);
+
+  builder.add_raw_parameter("fraction_of_a_nanosecond", converted_094({{"time", "200.5n"}}));
+  CHECK(builder.get_parameter<champsim::chrono::picoseconds>("fraction_of_a_nanosecond").count() == 200500);
+  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("fraction_of_a_nanosecond").count() == 201);
+  CHECK(builder.get_parameter<champsim::chrono::microseconds>("fraction_of_a_nanosecond").count() == 0);
 }
 
 TEST_CASE("A value given through a variable is read as the type the module asks for")
