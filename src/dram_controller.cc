@@ -449,18 +449,22 @@ void MEMORY_CONTROLLER::begin_phase(bool warmup)
     new_stats.name = "Channel " + std::to_string(chan_idx++);
     chan.sim_stats = new_stats;
     chan._begin_phase(warmup);
-    if (warmup) {
-      // Warmup answers every queued request at once, so nothing is left for a bank or the data bus to finish.
-      for (auto& b_req : chan.bank_request) {
-        b_req.valid = false;
-      }
-      chan.active_request = std::end(chan.bank_request);
-    }
   }
 
   for (auto* ul : queues) {
     channel_type::stats_type ul_new_sim_stats;
     ul->get_sim_stats() = ul_new_sim_stats;
+  }
+}
+
+void DRAM_CHANNEL::begin_phase(bool warmup)
+{
+  if (warmup) {
+    // Warmup answers every queued request at once, so nothing is left for a bank or the data bus to finish.
+    for (auto& b_req : bank_request) {
+      b_req.valid = false;
+    }
+    active_request = std::end(bank_request);
   }
 }
 

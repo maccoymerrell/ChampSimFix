@@ -178,6 +178,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
 
   void initialize() final;
   long operate() final;
+  void begin_phase(bool warmup) final;
   void print_deadlock() final;
 
   // True if operate() would perform (or settle) any work at time t: pending
