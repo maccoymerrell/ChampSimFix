@@ -97,6 +97,14 @@ with the execution-driven feedback hooks (``retire_instruction``, ``squash_instr
   one producer id; unlabeled producers each get their own
 * ``cloudsuite``, ``repeat`` (optional booleans)
 
+A cloudsuite record carries its own address space, which takes the place of the producer id.
+Its two ``asid`` bytes are SPARC address space identifiers: the first belongs to the
+instruction fetch (``0x80`` for the primary context, ``0x04`` for the nucleus, i.e. trap
+handlers) and selects the address space; the second belongs to the data access. Because the
+values are the same in every trace, cores running cloudsuite traces share memory. That is
+what the per-core traces of one captured system need; traces of unrelated cloudsuite
+workloads run together are merged into one address space too.
+
 Producers are declared as ``children`` of their consumer and are bound to it after
 construction.
 
