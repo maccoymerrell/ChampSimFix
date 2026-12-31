@@ -11,7 +11,7 @@ bool va_ampm_lite::check_cl_access(champsim::block_number v_addr)
   auto [vpn, page_offset] = page_and_offset(v_addr);
   auto region = regions.check_hit(make_region(vpn));
 
-  return (region.has_value() && region->access_map.at(page_offset.template to<std::size_t>()));
+  return (region.has_value() && region->access_map.at(page_offset.to<std::size_t>()));
 }
 
 bool va_ampm_lite::check_cl_prefetch(champsim::block_number v_addr)
@@ -19,7 +19,7 @@ bool va_ampm_lite::check_cl_prefetch(champsim::block_number v_addr)
   auto [vpn, page_offset] = page_and_offset(v_addr);
   auto region = regions.check_hit(make_region(vpn));
 
-  return (region.has_value() && region->prefetch_map.at(page_offset.template to<std::size_t>()));
+  return (region.has_value() && region->prefetch_map.at(page_offset.to<std::size_t>()));
 }
 
 uint32_t va_ampm_lite::prefetcher_cache_operate(champsim::address addr, champsim::address ip, bool cache_hit, bool useful_prefetch, access_type type,
@@ -35,7 +35,7 @@ uint32_t va_ampm_lite::prefetcher_cache_operate(champsim::address addr, champsim
     return metadata_in;
   }
   // mark this demand access
-  demand_region->access_map.at(page_offset.template to<std::size_t>()) = true;
+  demand_region->access_map.at(page_offset.to<std::size_t>()) = true;
   regions.fill(demand_region.value());
 
   // attempt to prefetch in the positive, then negative direction
@@ -56,10 +56,10 @@ uint32_t va_ampm_lite::prefetcher_cache_operate(champsim::address addr, champsim
             if (!pf_region.has_value()) {
               // we're not currently tracking this region, so allocate a new region so we can mark it
               region_type new_region = make_region(pf_vpn);
-              new_region.prefetch_map.at(pf_page_offset.template to<std::size_t>()) = true;
+              new_region.prefetch_map.at(pf_page_offset.to<std::size_t>()) = true;
               regions.fill(new_region);
             } else {
-              pf_region.value().prefetch_map.at(pf_page_offset.template to<std::size_t>()) = true;
+              pf_region.value().prefetch_map.at(pf_page_offset.to<std::size_t>()) = true;
               regions.fill(pf_region.value());
             }
             prefetches_issued++;

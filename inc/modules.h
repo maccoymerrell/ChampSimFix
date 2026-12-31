@@ -45,6 +45,8 @@
 #include "module_lifecycle.h"
 #include "operable.h"
 #include "packet.h"
+#include "packet_consumer.h"
+#include "packet_producer.h"
 #include "phase_info.h"
 #include "stat_report.h"
 #include "util/type_traits.h"
@@ -60,9 +62,6 @@
  * (prefetcher, replacement, branch_predictor, btb), the ModuleBuilder for
  * construction, and the register_module template for registration.
  */
-#include "packet_consumer.h"
-#include "packet_producer.h"
-
 namespace champsim::modules
 {
 
@@ -181,20 +180,6 @@ public:
   }
 
   /**
-   * Retrieve a configuration parameter by name.
-   *
-   * Parameters are set in the JSON configuration file. For example, if the config
-   * contains ``{"model": "my_pref", "degree": 4}``, then
-   * ``get_parameter<int>("degree")`` returns 4.
-   *
-   * \tparam T The expected type of the parameter.
-   * \param name The parameter name as it appears in the JSON config.
-   * \param optional If true, returns default_value when the parameter is absent.
-   *                 If false (the default), the simulator exits with an error.
-   * \param default_value The value to return when the parameter is absent and optional is true.
-   * \return The parameter value, or default_value if absent and optional.
-   */
-  /**
    * Process-wide fall-through builder. Any ``get_parameter`` call that
    * misses the local builder consults this one before failing/returning
    * the default. Use it for system-wide settings (block_size, page_size,
@@ -219,6 +204,20 @@ public:
     return converters;
   }
 
+  /**
+   * Retrieve a configuration parameter by name.
+   *
+   * Parameters are set in the JSON configuration file. For example, if the config
+   * contains ``{"model": "my_pref", "degree": 4}``, then
+   * ``get_parameter<int>("degree")`` returns 4.
+   *
+   * \tparam T The expected type of the parameter.
+   * \param name The parameter name as it appears in the JSON config.
+   * \param optional If true, returns default_value when the parameter is absent.
+   *                 If false (the default), the simulator exits with an error.
+   * \param default_value The value to return when the parameter is absent and optional is true.
+   * \return The parameter value, or default_value if absent and optional.
+   */
   template <typename T>
   T get_parameter(std::string name, bool optional = false, T default_value = T{}) const
   {
@@ -466,8 +465,6 @@ public:
   }
 };
 
-// Forward declaration for mixin used in interface_info
-
 // Registry for module interfaces: maps interface name strings to factory functions.
 // This allows runtime lookup of which module_base specialization to use for creation.
 class interface_registry
@@ -572,6 +569,7 @@ public:
 
   static bool has_interface(const std::string& name) { return registry().count(name) > 0; }
 
+  // Get the to_operable converter for an interface, or nullptr if not operable
   static std::function<champsim::operable*(const std::any&)> get_to_operable(const std::string& interface_name)
   {
     return get_member(interface_name, &interface_info::to_operable);
@@ -788,8 +786,8 @@ public:
     return dynamic_cast<Target*>(std::any_cast<B*>(a));
   }
 
-  // Register this module_base specialization as a named interface in the interface_registry,
-  // so the explicit environment can create modules by interface-name string.
+  // Register this module_base specialization as a named interface in the interface_registry.
+  // This allows the explicit environment to create modules by interface name string.
   struct register_interface {
     register_interface(std::string interface_name, std::string display_name = "")
     {
@@ -889,9 +887,8 @@ struct core_module : public module_base<core_module, environment_module>, public
   std::string progress_unit() const override;
 
   // Health policy for instruction consumers: progress rate (instructions
-  // per cycle) over the check window against retirement-rate floors.
-  // These are the former phase-controller livelock thresholds, now owned
-  // by the consumer that knows its own progress unit.
+  // per cycle) over the check window against retirement-rate floors. The
+  // thresholds belong to the consumer, which knows its own progress unit.
   consumer_health check_health(uint64_t elapsed) override;
   void reset_health() override;
 
@@ -1151,6 +1148,7 @@ struct prefetcher : public module_base<prefetcher, cache_module> {
   bool prefetch_line(uint64_t pf_addr, bool fill_this_level, uint32_t prefetch_metadata) const;
 
 private:
+  friend struct module_base<prefetcher, cache_module>;
   // The parent cache, for the framework's own prefetch_line delegation
   // only. Modules that need parent access should capture it themselves at
   // construction — the parent is set on the builder before the
@@ -1159,7 +1157,6 @@ private:
   //     my_pref(ModuleBuilder builder)
   //       : cache_(builder.get_parent<champsim::modules::cache_module>()) {}
   cache_module* intern_ = nullptr;
-  friend struct module_base<prefetcher, cache_module>;
   void bind(cache_module* parent) { intern_ = parent; }
 };
 
@@ -1318,19 +1315,6 @@ struct btb : public module_base<btb, core_module> {
   virtual std::pair<champsim::address, bool> btb_prediction(champsim::address ip, uint8_t branch_type) = 0;
 };
 
-/**
- * Packet producer interface — provides discrete units of work ("packets")
- * to a packet_consumer.
- *
- * Attach as a submodule of any module that inherits packet_consumer.
- * This base carries only the packet-agnostic lifecycle that the
- * orchestration layer needs; the typed pull protocol lives on
- * typed_packet_producer<Packet>. A consumer and its producers agree on the
- * packet type by construction: a core consumes instruction_producer
- * (Packet = ooo_model_instr), a memory-stream producer feeds a cache-side
- * consumer records, a network consumer would take packets — all meshing
- * in one run because the orchestrator never sees the packet type.
- */
 /**
  * Interface for listener modules.
  *

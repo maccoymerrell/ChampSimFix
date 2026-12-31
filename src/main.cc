@@ -42,7 +42,7 @@
 namespace champsim
 {
 std::vector<phase_stats> main(modules::environment_module& env);
-} // namespace champsim
+}
 
 // Collect all $varname references from a JSON document (recursive).
 static void collect_config_vars(const nlohmann::json& node, std::set<std::string>& out_vars)
@@ -96,12 +96,14 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     return app.exit(e);
   }
 
+  // Enable dump mode if requested
   if (knob_dump)
     fmt::print("=== Module Builder Dump ===\n");
 
   // Read JSON config from file or stdin
   nlohmann::json config_json;
   if (config_file_path == "-") {
+    // Explicit stdin request
     try {
       config_json = nlohmann::json::parse(std::cin);
     } catch (const nlohmann::json::parse_error& e) {
@@ -135,11 +137,12 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     }
   }
 
+  // Print config description if present
   if (config_json.contains("_description") && config_json["_description"].is_string()) {
     fmt::print(stderr, "\nConfig: {}\n\n", config_json["_description"].get<std::string>());
   }
 
-  // Parse config for system parameters
+  // Construct the environment via the module system
   std::string env_model = config_json.value("environment", std::string("LEGACY_ENVIRONMENT"));
   bool is_legacy_env = (env_model == "LEGACY_ENVIRONMENT");
   if (is_legacy_env && config_json.contains("children")) {

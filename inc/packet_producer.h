@@ -80,7 +80,7 @@ protected:
   // Set by concrete producers that accept the optional "producer_group" label.
   std::string producer_group_{};
   // Fallback identity for standalone instances (unit tests): the owning
-  // consumer's id, the historical default.
+  // consumer's id.
   uint32_t default_producer() const { return static_cast<uint32_t>(consumer_ != nullptr ? consumer_->consumer_id() : 0); }
 
 private:

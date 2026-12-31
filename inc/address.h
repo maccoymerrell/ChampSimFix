@@ -229,11 +229,11 @@ private:
     // bake bounds into the type, and the wrapper extents
     // (page_number_extent, block_offset_extent, etc.) recover them from
     // their default constructors (cached process globals).
-    if constexpr (std::is_same_v<extent_type, champsim::dynamic_extent>) {
-      return extent_type{other.upper, other.lower};
-    } else {
+    if constexpr (!std::is_same_v<extent_type, champsim::dynamic_extent>) {
       (void)other;
       return extent_type{};
+    } else {
+      return extent_type{other.upper, other.lower};
     }
   }
 

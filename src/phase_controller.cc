@@ -1,5 +1,5 @@
 /*
- *    Copyright 2023 The ChampSim Contributors
+ *    Copyright 2026 The ChampSim Contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -279,7 +279,6 @@ public:
     // returns without consuming this call's progress. The orchestrator re-calls advance() to start a
     // phase — after it has collected the ended phase's stats — so it never begins/ends phases itself.
     if (!phase_begun_) {
-      // Between phases: step to the next one and begin it, or report DONE when none remain.
       auto next_phase = (current_phase_ == std::cend(phases_)) ? std::cbegin(phases_) : std::next(current_phase_);
       if (next_phase == std::cend(phases_)) {
         return status::DONE;

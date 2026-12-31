@@ -1,6 +1,11 @@
 /*
- * Explicit environment: builds the module hierarchy from hierarchical JSON; "@name"
- * refs resolve in declaration order. Fully generic — no interface/model names hardcoded.
+ * Explicit environment implementation for ChampSim.
+ * Reads a hierarchical JSON configuration where each module explicitly specifies
+ * its name, interface type ("module"), and model ("model"). References to other
+ * modules use "@name" syntax and are resolved in declaration order.
+ *
+ * This implementation is fully generic: no interface types or module names are
+ * hardcoded. Any registered interface and model will work without alteration.
  */
 
 #include "environment.h"
@@ -231,7 +236,9 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
   }
 }
 
-// Populate a ModuleBuilder from a JSON node (full type support + recursive children).
+// Populate a ModuleBuilder with parameters from a JSON node, with full type
+// support (typed objects, @-references, arrays, scalars) and recursive children.
+// This handles arbitrary nesting depth for submodules.
 void populate_builder(const json& node, ModuleBuilder& builder, const std::map<std::string, std::any>& modules_by_name,
                       const std::map<std::string, std::string>& module_interfaces, std::vector<ModuleBuilder::scope_frame_type> frames)
 {
@@ -271,6 +278,7 @@ void populate_builder(const json& node, ModuleBuilder& builder, const std::map<s
 
 } // anonymous namespace
 
+// Register as "ENVIRONMENT"
 static environment_module::register_module<champsim::environment> explicit_env_register("ENVIRONMENT");
 
 champsim::environment::environment(ModuleBuilder builder)
@@ -372,6 +380,7 @@ champsim::environment::environment(ModuleBuilder builder)
     // views; top-level module registered below, preserving declaration order.
     mod_builder.set_owner_of_submodules(this);
 
+    // Create the module via the interface registry
     std::any typed_ptr = interface_registry::create(iface, mod_builder, static_cast<environment_module*>(this));
     if (auto unbuilt = mod_builder.unrequested_submodules(); !unbuilt.empty()) {
       fmt::print("[ENVIRONMENT] ERROR: children declared under an interface their parent does not build ({})\n", fmt::join(unbuilt, "; "));
@@ -381,12 +390,15 @@ champsim::environment::environment(ModuleBuilder builder)
     module_interfaces_[name] = iface;
     builder_params_[name] = mod_builder;
 
+    // Store in the type-indexed collection
     modules_by_type_[iface].push_back(typed_ptr);
     module_order_.emplace_back(name, iface);
   }
 
-  // Deadlock threshold from parameter types: sum of all picosecond latencies / min
-  // (the time quantum) = worst-case cycles, floored at 500.
+  // Compute deadlock threshold purely from parameter types.
+  // Every champsim::chrono::picoseconds parameter is a time value; the minimum
+  // is the time quantum and the sum of all latencies is the worst-case total.
+  // sum/min gives worst-case cycles, floored at 500.
   {
     using ps_rep = champsim::chrono::picoseconds::rep;
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();

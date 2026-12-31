@@ -39,13 +39,14 @@ std::chrono::seconds elapsed_time() { return std::chrono::duration_cast<std::chr
 namespace champsim
 {
 
-// Sort a per-cycle copy (not in place) and operate all operables, so tie-breaks match develop's fresh-copy sort.
+// Sort a per-cycle copy (not in place) and operate all operables, so ties are always broken from the declared order.
 long do_cycle(std::vector<std::reference_wrapper<champsim::operable>>& operables, champsim::chrono::clock& global_clock)
 {
   auto sorted = operables;
   std::sort(std::begin(sorted), std::end(sorted),
             [](const champsim::operable& lhs, const champsim::operable& rhs) { return lhs.current_time < rhs.current_time; });
 
+  // Operate
   long progress{0};
   for (champsim::operable& op : sorted) {
     progress += op.operate_on(global_clock);
@@ -107,8 +108,7 @@ void assign_identities(modules::environment_module& env)
     std::exit(-1);
   }
 
-  // Warm each producer's page-table root in producer-id order, so physical page assignment is a pure function of config rather than runtime walk timing
-  // (matches historical construction-time order).
+  // Warm each producer's page-table root in producer-id order, so physical page assignment is a pure function of config rather than runtime walk timing.
   for (auto& vm : env.typed_view<modules::vmem_module>("vmem")) {
     for (uint32_t producer = 0; producer < next_producer_group; ++producer) {
       (void)vm.get().get_pte_pa(champsim::origin{champsim::origin::invalid_id, producer}, champsim::page_number{}, vm.get().get_pt_levels());

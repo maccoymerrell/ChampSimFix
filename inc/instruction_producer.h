@@ -32,8 +32,8 @@ namespace champsim::modules
  * simulation or synthetic instruction workloads.
  */
 struct instruction_producer : public typed_packet_producer<ooo_model_instr>, public module_base<instruction_producer, packet_consumer> {
-  // Execution-driven feedback hooks (no-ops by default).
-  // Called by the core at the appropriate pipeline stage.
+  // Execution-driven feedback hooks (no-ops by default), for the core to call at the
+  // appropriate pipeline stage. The shipped core does not call them yet.
   virtual void retire_instruction([[maybe_unused]] const ooo_model_instr& instr) {}
   virtual void squash_instruction([[maybe_unused]] const ooo_model_instr& instr) {}
   virtual void branch_mispredict([[maybe_unused]] const ooo_model_instr& instr) {}

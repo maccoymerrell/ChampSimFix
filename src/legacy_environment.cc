@@ -1,6 +1,7 @@
 /*
- * Legacy environment: builds the full simulation hierarchy from JSON, mirroring what
- * the Python config scripts generated at compile time.
+ * Default environment implementation for ChampSim.
+ * Reads a JSON configuration file and constructs the entire simulation hierarchy
+ * using the module system, mirroring what the Python config scripts generate at compile time.
  */
 
 #include "legacy_environment.h"
@@ -76,6 +77,7 @@ std::vector<access_type> parse_pref_activate(const json& j)
       s += elem.get<std::string>() + ",";
     }
   }
+  // Parse comma-separated values
   std::string token;
   for (char c : s) {
     if (c == ',') {
@@ -228,6 +230,7 @@ void json_bandwidth_or_wrapped(ModuleBuilder& builder, const json& j, const std:
     builder.add_parameter(param_name, champsim::bandwidth::maximum_type{v.get<long long>()});
 }
 
+// Struct to hold info about a cache before construction
 struct cache_config {
   std::string name;
   std::string model = "DEFAULT_CACHE";
@@ -248,16 +251,17 @@ struct cache_config {
   int frequency = 4000;
 };
 
+// Struct to hold PTW info
 struct ptw_config {
   std::string name;
   std::string model = "DEFAULT_PTW";
   std::string lower_level; // the L1D cache this PTW uses
-  int cpu_index = 0;
   int frequency = 4000;
   std::size_t queue_factor = 32;
   json config;
 };
 
+// Struct to hold core info
 struct core_config {
   std::string name;
   std::string model = "DEFAULT_CORE";
@@ -281,12 +285,15 @@ struct ul_pair {
 
 } // anonymous namespace
 
+// Register environment as "LEGACY_ENVIRONMENT" environment model
 static champsim::modules::environment_module::register_module<champsim::legacy_environment> default_env_register("LEGACY_ENVIRONMENT");
 
 champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilder builder)
 {
+  // Store the environment builder itself
   builder_params_[(builder.get_name().empty() ? "LEGACY_ENVIRONMENT" : builder.get_name())] = builder;
 
+  // Local variables (formerly member variables)
   std::vector<channel_module*> channels;
   memory_controller_module* DRAM = nullptr;
   vmem_module* vmem = nullptr;
@@ -294,6 +301,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   std::vector<cache_module*> caches;
   std::vector<core_module*> cores;
 
+  // Accept pre-parsed JSON from the builder
   json config = builder.get_parameter<json>("config_json");
 
   // Extract root config (support suffixed sizes like "64B", "4kB")
@@ -355,6 +363,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     core_cfgs.push_back(cc);
   }
 
+  // Read DIB config from JSON
   json dib_json = config.value("DIB", json::object());
 
   // Build cache configs - for each core: L1I, L1D, ITLB, DTLB, L2C, STLB, and a shared LLC
@@ -487,7 +496,6 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     ptw_config pc;
     pc.name = cc.ptw_name;
     pc.lower_level = cc.l1d_name;
-    pc.cpu_index = cc.index;
     pc.frequency = cc.frequency;
     pc.queue_factor = 32;
     pc.config = ptw_json;
@@ -559,6 +567,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     auto& pair = ul_pairs[i];
     std::string ch_name = pair.upper_name + "_" + pair.lower_name + "_channel";
 
+    // Determine queue sizes and offset bits for this channel
     std::size_t rq_size = 32, pq_size = 32, wq_size = 32;
     unsigned offset_bits = log2_block_size;
     bool match_offset = false;
@@ -598,6 +607,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       }
       // If it's a cache feeding a core (L1I->core or L1D->core)
       else if (!is_ptw && pair.lower_name != "DRAM") {
+        // This is a core->L1I or core->L1D channel
         auto cache_check = cache_cfgs.find(pair.lower_name);
         if (cache_check != cache_cfgs.end()) {
           auto& cc2 = cache_check->second;
@@ -701,7 +711,6 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       ptw_ul_channels.push_back(channels.at(idx));
     ptw_builder.add_parameter("upper_levels", ptw_ul_channels);
     ptw_builder.add_parameter("vmem", vmem);
-
     ptw_builder.add_parameter("lower_level", channels.at(find_ul_index(pc.lower_level, pc.name)));
     ptw_builder.add_parameter("clock_period", champsim::chrono::picoseconds{freq_to_period(pc.frequency)});
 

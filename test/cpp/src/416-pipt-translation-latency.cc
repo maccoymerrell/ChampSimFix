@@ -69,7 +69,7 @@ TEMPLATE_TEST_CASE("An untranslated access serializes translation before its tag
         constexpr uint64_t additive = translate_latency + hit_latency + fill_latency + 2;
         constexpr uint64_t overlapped_buggy = hit_latency + fill_latency + 2;
         static_assert(additive > overlapped_buggy, "the fix must make the fast-translation path strictly slower than the overlapped bug");
-        REQUIRE_THAT(mock_ul.packets.front(), champsim::test::ReturnedMatcher(additive, 1));
+        REQUIRE_THAT(mock_ul.packets.front(), champsim::test::ReturnedMatcher(static_cast<long>(additive), 1));
       }
     }
   }
@@ -125,7 +125,7 @@ TEST_CASE("A pre-translated access into a translating cache is not delayed by tr
       // Same clocking overhead as the untranslated case above, minus the
       // translation round trip: exactly translate_latency cycles faster.
       constexpr uint64_t pre_translated = hit_latency + fill_latency + 2;
-      REQUIRE_THAT(mock_ul.packets.front(), champsim::test::ReturnedMatcher(pre_translated, 1));
+      REQUIRE_THAT(mock_ul.packets.front(), champsim::test::ReturnedMatcher(static_cast<long>(pre_translated), 1));
     }
   }
 }
@@ -179,8 +179,8 @@ SCENARIO("A non-translating (TLB-like) cache tag-checks without waiting on trans
 
       THEN("The hit returns in exactly HIT_LATENCY, timed from admission (byte-identical to pre-fix)")
       {
-        REQUIRE_THAT(mock_ul.packets, Catch::Matchers::SizeIs(2));
-        REQUIRE_THAT(mock_ul.packets.back(), champsim::test::ReturnedMatcher(hit_latency, 1));
+        REQUIRE(std::size(mock_ul.packets) == 2);
+        REQUIRE_THAT(mock_ul.packets.back(), champsim::test::ReturnedMatcher(static_cast<long>(hit_latency), 1));
       }
     }
   }
