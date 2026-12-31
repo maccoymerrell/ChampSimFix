@@ -19,10 +19,12 @@
 
 #include <bzlib.h>
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <lzma.h>
 #include <memory>
 #include <zlib.h>
+#include <fmt/core.h>
 
 namespace champsim
 {
@@ -64,8 +66,8 @@ struct bzip2_tag_t {
 
   static status_type inflate(inflate_state_type& x)
   {
-    ::BZ2_bzDecompress(x.get());
-    return status_type::CAN_CONTINUE;
+    auto ret = ::BZ2_bzDecompress(x.get());
+    return (ret == BZ_OK || ret == BZ_STREAM_END) ? status_type::CAN_CONTINUE : status_type::ERROR;
   }
 
   static deflate_state_type new_deflate_state()
@@ -108,8 +110,8 @@ struct gzip_tag_t {
 
   static status_type inflate(inflate_state_type& x)
   {
-    ::inflate(x.get(), Z_BLOCK);
-    return status_type::CAN_CONTINUE;
+    auto ret = ::inflate(x.get(), Z_BLOCK);
+    return (ret == Z_OK || ret == Z_STREAM_END || ret == Z_BUF_ERROR) ? status_type::CAN_CONTINUE : status_type::ERROR;
   }
 
   static deflate_state_type new_deflate_state()
@@ -269,6 +271,10 @@ auto inf_istream<T, S>::inf_streambuf<I>::underflow() -> int_type
 
     // Perform inflation
     auto result = T::inflate(strm);
+    if (result == T::status_type::ERROR) {
+      fmt::print("ERROR: a trace file could not be decompressed: its contents are not in the format its name ends in\n");
+      std::exit(-1);
+    }
     assert(result == T::status_type::CAN_CONTINUE || result == T::status_type::END);
   }
   // Repeat until we actually get new output

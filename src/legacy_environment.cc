@@ -57,12 +57,17 @@ int64_t parse_size_value(const json& val)
                                                              {"M", int64_t{1} << 20},
                                                              {"k", int64_t{1} << 10},
                                                              {"B", 1}};
-  for (auto& [suffix, mult] : suffixes) {
-    if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
-      return std::stoll(s.substr(0, s.size() - suffix.size())) * mult;
+  try {
+    for (auto& [suffix, mult] : suffixes) {
+      if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        return std::stoll(s.substr(0, s.size() - suffix.size())) * mult;
+      }
     }
+    return std::stoll(s);
+  } catch (const std::logic_error&) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: the size \"{}\" is not a number followed by an optional unit\n", s);
+    std::exit(-1);
   }
-  return std::stoll(s);
 }
 
 // Helper: parse prefetch_activate string like "LOAD,PREFETCH" into access_type vector
@@ -211,11 +216,22 @@ void add_json_params(ModuleBuilder& builder, const json& j, const std::map<std::
   }
 }
 
+// Helper: read a bandwidth, which cannot be negative
+champsim::bandwidth::maximum_type read_bandwidth(const json& val, const std::string& json_key)
+{
+  auto width = val.get<long long>();
+  if (width < 0) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" must not be negative or too large\n", json_key);
+    std::exit(-1);
+  }
+  return champsim::bandwidth::maximum_type{width};
+}
+
 // Helper: set a bandwidth::maximum_type parameter from JSON if present
 void json_bandwidth(ModuleBuilder& builder, const json& j, const std::string& json_key, const std::string& param_name)
 {
   if (j.contains(json_key))
-    builder.add_parameter(param_name, champsim::bandwidth::maximum_type{j[json_key].get<long long>()});
+    builder.add_parameter(param_name, read_bandwidth(j[json_key], json_key));
 }
 
 void json_bandwidth_or_wrapped(ModuleBuilder& builder, const json& j, const std::string& json_key, const std::string& param_name)
@@ -225,9 +241,9 @@ void json_bandwidth_or_wrapped(ModuleBuilder& builder, const json& j, const std:
 
   const auto& v = j.at(json_key);
   if (v.is_object() && v.contains("bandwidth"))
-    builder.add_parameter(param_name, champsim::bandwidth::maximum_type{v.at("bandwidth").get<long long>()});
+    builder.add_parameter(param_name, read_bandwidth(v.at("bandwidth"), json_key));
   else
-    builder.add_parameter(param_name, champsim::bandwidth::maximum_type{v.get<long long>()});
+    builder.add_parameter(param_name, read_bandwidth(v, json_key));
 }
 
 // Struct to hold info about a cache before construction
@@ -283,13 +299,16 @@ struct ul_pair {
   std::string upper_name;
 };
 
+// What the constructor is reading, for the message when a value there has the wrong type
+std::string reading{"the root"}; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 } // anonymous namespace
 
 // Register environment as "LEGACY_ENVIRONMENT" environment model
 static champsim::modules::environment_module::register_module<champsim::legacy_environment> default_env_register("LEGACY_ENVIRONMENT");
 
 champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilder builder)
-{
+try {
   // Store the environment builder itself
   builder_params_[(builder.get_name().empty() ? "LEGACY_ENVIRONMENT" : builder.get_name())] = builder;
 
@@ -304,7 +323,27 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   // Accept pre-parsed JSON from the builder
   json config = builder.get_parameter<json>("config_json");
 
+  // Each section is an object; "ooo_cpu" is a list with at least one of them.
+  for (const auto* section : {"L1I", "L1D", "L2C", "ITLB", "DTLB", "STLB", "LLC", "PTW", "physical_memory", "virtual_memory"}) {
+    if (config.contains(section) && !config[section].is_object()) {
+      fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" must be an object\n", section);
+      std::exit(-1);
+    }
+  }
+  if (config.contains("ooo_cpu")
+      && (!config["ooo_cpu"].is_array() || config["ooo_cpu"].empty()
+          || !std::all_of(config["ooo_cpu"].begin(), config["ooo_cpu"].end(), [](const json& core) { return core.is_object(); }))) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"ooo_cpu\" must be a list of at least one object\n");
+    std::exit(-1);
+  }
+
   // Extract root config (support suffixed sizes like "64B", "4kB")
+  for (const auto* key : {"block_size", "page_size"}) {
+    if (config.contains(key) && (parse_size_value(config[key]) < 1 || parse_size_value(config[key]) > std::numeric_limits<unsigned>::max())) {
+      fmt::print("[LEGACY_ENVIRONMENT] ERROR: \"{}\" must be a size of at least one byte and less than 4 GiB\n", key);
+      std::exit(-1);
+    }
+  }
   block_size_ = config.contains("block_size") ? static_cast<unsigned>(parse_size_value(config["block_size"])) : 64u;
   page_size_ = config.contains("page_size") ? static_cast<unsigned>(parse_size_value(config["page_size"])) : 4096u;
   unsigned log2_block_size = static_cast<unsigned>(champsim::lg2(block_size_));
@@ -327,6 +366,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   champsim::refresh_address_extents();
 
   // Parse cores from JSON
+  reading = "ooo_cpu";
   auto cpu_json_array = config.value("ooo_cpu", json::array({json::object()}));
   // Duplicate to fill num_cores: CT uses repeat-each-element, then truncate
   // e.g. [A, B] with num_cores=4 → [A, A, B, B], not [A, B, A, B]
@@ -566,6 +606,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   for (std::size_t i = 0; i < ul_pairs.size(); i++) {
     auto& pair = ul_pairs[i];
     std::string ch_name = pair.upper_name + "_" + pair.lower_name + "_channel";
+    reading = pair.lower_name;
 
     // Determine queue sizes and offset bits for this channel
     std::size_t rq_size = 32, pq_size = 32, wq_size = 32;
@@ -632,6 +673,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   }
 
   // ====== Build DRAM ======
+  reading = "physical_memory";
   json pmem_json = config.value("physical_memory", json::object());
   {
     // Support "frequency" as alias for "data_rate" (frequency == data_rate in DRAM context)
@@ -676,6 +718,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   }
 
   // ====== Build vmem ======
+  reading = "virtual_memory";
   json vmem_json = config.value("virtual_memory", json::object());
   {
     // minor_fault_penalty is an absolute time in nanoseconds (vmem has no clock).
@@ -704,6 +747,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   // ====== Build PTWs ======
   ptws.reserve(ptw_cfgs.size());
   for (auto& pc : ptw_cfgs) {
+    reading = pc.name;
     auto ptw_builder = ModuleBuilder{pc.name, pc.model, champsim::defaults::default_ptw()};
 
     std::vector<channel_module*> ptw_ul_channels;
@@ -738,6 +782,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   caches.reserve(cache_build_order.size());
   for (auto& cache_name : cache_build_order) {
     auto& cc = cache_cfgs[cache_name];
+    reading = cc.name;
 
     auto cache_builder = ModuleBuilder{cc.name, cc.model, cc.defaults_builder};
 
@@ -921,6 +966,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   // ====== Build cores ======
   cores.reserve(core_cfgs.size());
   for (auto& cc : core_cfgs) {
+    reading = cc.name;
     auto core_builder = ModuleBuilder{cc.name, cc.model, champsim::defaults::default_core()};
 
     auto l1i_ptr = caches.at(cache_index_map[cc.l1i_name]);
@@ -1007,6 +1053,7 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
     cores.push_back(module_base<core_module, environment_module>::create_instance(core_builder, this));
   }
 
+  reading = "the root";
   // Deadlock threshold: CT uses a hardcoded 500,000.  We scale by the ratio of
   // the slowest to fastest operable frequency so that configs with extreme
   // frequency spreads (e.g. 6 GHz CPU + 800 MHz DRAM MC) don't false-trigger.
@@ -1082,6 +1129,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
   }
 
   validate_phase_governance();
+} catch (const json::exception& e) {
+  fmt::print("[LEGACY_ENVIRONMENT] ERROR: a value given for {} is not of the type its key takes: {}\n", reading, e.what());
+  std::exit(-1);
 }
 
 // ====== Nested-instance enrollment ======

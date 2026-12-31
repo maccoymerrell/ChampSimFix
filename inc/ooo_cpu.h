@@ -202,7 +202,7 @@ public:
 
   explicit O3_CPU(champsim::modules::ModuleBuilder builder)
       : core_module(builder.get_parameter<champsim::chrono::picoseconds>("clock_period")),
-        DIB(builder.get_parameter<uint32_t>("dib_set"), builder.get_parameter<uint32_t>("dib_way"),
+        DIB(builder.get_parameter_at_least<uint32_t>("dib_set", 1), builder.get_parameter<uint32_t>("dib_way"),
             {champsim::data::bits{champsim::lg2(builder.get_parameter<std::size_t>("dib_window"))}},
             {champsim::data::bits{champsim::lg2(builder.get_parameter<std::size_t>("dib_window"))}}),
         LQ(builder.get_parameter<uint32_t>("lq_size")), IFETCH_BUFFER_SIZE(builder.get_parameter<uint32_t>("ifetch_buffer_size")),

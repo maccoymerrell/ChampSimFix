@@ -40,6 +40,8 @@ std::pair<double, std::string> parse_number_and_suffix(const std::string& s)
   } catch (const std::exception&) {
     throw std::invalid_argument(fmt::format("'{}' does not start with a number", s));
   }
+  if (!std::isfinite(value))
+    throw std::invalid_argument(fmt::format("'{}' is not a finite number", s));
   return {value, s.substr(pos)};
 }
 

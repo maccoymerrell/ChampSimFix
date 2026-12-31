@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
 #include <numeric>
 #include <string_view>
@@ -620,7 +621,8 @@ void CACHE::finish_packet(const response_type& packet)
   // sanity check
   if (mshr_entry == MSHR.end()) {
     fmt::print(stderr, "[{}_MSHR] {} cannot find a matching entry! address: {} v_address: {}\n", NAME, __func__, packet.address, packet.v_address);
-    assert(0);
+    fmt::print("[MODULE] [{}] ERROR: lower_level returned a response this cache did not ask for; check which modules its channels connect\n", NAME);
+    std::exit(-1);
   }
 
   // MSHR holds the most updated information about this request
@@ -673,6 +675,10 @@ void CACHE::finish_translation(const response_type& packet)
 void CACHE::issue_translation(tag_lookup_type& q_entry) const
 {
   if (!q_entry.translate_issued && !q_entry.is_translated) {
+    if (lower_translate == nullptr) {
+      fmt::print("[MODULE] [{}] ERROR: the cache received a request that needs translation, but it has no lower_translate\n", NAME);
+      std::exit(-1);
+    }
     request_type fwd_pkt;
     fwd_pkt.origin = q_entry.origin;
     fwd_pkt.type = access_type::LOAD;

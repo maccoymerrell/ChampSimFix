@@ -251,6 +251,21 @@ public:
     exit(-1);
   }
 
+  /**
+   * Retrieve a required parameter whose value must be at least ``lowest``.
+   * The simulator exits with an error naming the parameter otherwise.
+   */
+  template <typename T>
+  T get_parameter_at_least(std::string name, T lowest) const
+  {
+    auto value = get_parameter<T>(name);
+    if (value < lowest) {
+      fmt::print("[MODULE] [{}] ERROR: parameter {} must be at least {}\n", module_name, name, lowest);
+      exit(-1);
+    }
+    return value;
+  }
+
 private:
   template <typename T>
   struct lookup_result {
@@ -731,6 +746,12 @@ public:
       return (instance_ptr);
     } catch (const std::bad_any_cast& caught) {
       fmt::print("[MODULE] ERROR: Casting failed while constructing {}, are your registration and instance calls consistent?\n", builder.get_name());
+      exit(-1);
+    } catch (const std::bad_alloc&) {
+      fmt::print("[MODULE] [{}] ERROR: the parameters given to the module ask for more memory than is available\n", builder.get_name());
+      exit(-1);
+    } catch (const std::exception& caught) {
+      fmt::print("[MODULE] [{}] ERROR: the module cannot be built from the parameters given to it: {}\n", builder.get_name(), caught.what());
       exit(-1);
     }
   }
