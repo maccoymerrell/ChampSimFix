@@ -209,8 +209,9 @@ public:
    * Conversions get_parameter may apply when a stored value is not of the requested type, keyed by
    * the requested type. A converter returns an empty any for a value it does not handle. Interfaces
    * register one so a list of their modules can be read as a list of module_lifecycle pointers.
+   * A converter that could not keep the value exact says what it did in ``note``, which is printed as a warning.
    */
-  using any_converter = std::function<std::any(const std::any&)>;
+  using any_converter = std::function<std::any(const std::any&, std::string& note)>;
   static std::map<std::type_index, std::vector<any_converter>>& any_converters()
   {
     static std::map<std::type_index, std::vector<any_converter>> converters;
@@ -304,8 +305,12 @@ private:
           return std::optional<T>{std::move(result)};
         if (auto converters = any_converters().find(std::type_index{typeid(T)}); converters != any_converters().end()) {
           for (const auto& convert : converters->second) {
-            if (auto converted = convert(a); converted.has_value())
+            std::string note;
+            if (auto converted = convert(a, note); converted.has_value()) {
+              if (!note.empty())
+                fmt::print(stderr, "[MODULE] [{}] WARNING: parameter {}: {}\n", module_name, name, note);
               return std::optional<T>{std::any_cast<T>(std::move(converted))};
+            }
           }
         }
         fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct? (the module reads {}; the value given is {})\n",
@@ -859,7 +864,8 @@ public:
       };
       // A homogeneous @-reference array is stored as std::vector<B*>; let it also be read as the
       // module_lifecycle list a phase controller's "governs" asks for.
-      ModuleBuilder::any_converters()[std::type_index{typeid(std::vector<champsim::module_lifecycle*>)}].push_back([](const std::any& stored) -> std::any {
+      auto& lifecycle_lists = ModuleBuilder::any_converters()[std::type_index{typeid(std::vector<champsim::module_lifecycle*>)}];
+      lifecycle_lists.push_back([](const std::any& stored, std::string& /*note*/) -> std::any {
         const auto* typed = std::any_cast<std::vector<B*>>(&stored);
         if (typed == nullptr)
           return {};
