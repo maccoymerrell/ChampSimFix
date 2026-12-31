@@ -18,6 +18,7 @@
 #define CHRONO_H
 
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <ratio>
 #include <string_view>
@@ -28,8 +29,8 @@ namespace champsim
 {
 namespace chrono
 {
-// The unit every time is counted in: 1e-16 s, of which a signed 64-bit count spans about 922 simulated seconds.
-using base_unit = std::ratio<1, 10'000'000'000'000'000>;
+// The unit every time is counted in: a femtosecond, of which a signed 64-bit count spans about 2.6 simulated hours.
+using base_unit = std::femto;
 
 /**
  * A length of simulated time, held as an exact count of ``base_unit``.
@@ -237,7 +238,14 @@ public:
   constexpr static bool is_steady = false;
   // Inline: now() is read in every operable's catch-up loop every cycle.
   time_point now() const noexcept { return m_now; }
-  void tick(duration amount) { m_now += amount; }
+  void tick(duration amount)
+  {
+    if (amount > time_point::max() - m_now) {
+      fmt::print("ERROR: the simulation passed {} simulated seconds, the most its clock can count\n", seconds{time_point::max().time_since_epoch()}.to<double>());
+      std::exit(-1);
+    }
+    m_now += amount;
+  }
 
 private:
   time_point m_now{};

@@ -34,7 +34,7 @@ namespace
 {
 
 // Helper: convert frequency in MHz to clock period in picoseconds
-int64_t freq_to_period(double freq_mhz) { return static_cast<int64_t>(1000000.0 / freq_mhz); }
+double freq_to_period(double freq_mhz) { return 1000000.0 / freq_mhz; }
 
 // Helper: parse a size value that may be an integer or a string with suffix (e.g. "2MB", "4kB", "64B")
 int64_t parse_size_value(const json& val)
@@ -1093,6 +1093,7 @@ try {
     core_builder.set_owner_of_submodules(this);
     cores.push_back(module_base<core_module, environment_module>::create_instance(core_builder, this));
   }
+
   // Deadlock threshold: CT uses a hardcoded 500,000.  We scale by the ratio of
   // the slowest to fastest operable frequency so that configs with extreme
   // frequency spreads (e.g. 6 GHz CPU + 800 MHz DRAM MC) don't false-trigger.
