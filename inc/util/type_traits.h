@@ -42,6 +42,9 @@ struct is_specialization : std::bool_constant<is_specialization_v<T, Primary>> {
 // A type's name as a person would write it, for error messages.
 inline std::string readable_type_name(const std::type_info& type)
 {
+  if (type == typeid(std::string)) {
+    return "string";
+  }
   int status = 0;
   std::unique_ptr<char, void (*)(void*)> demangled{abi::__cxa_demangle(type.name(), nullptr, nullptr, &status), std::free};
   return (status == 0 && demangled != nullptr) ? std::string{demangled.get()} : std::string{type.name()};
