@@ -87,6 +87,7 @@ public:
 
 private:
   std::map<std::string, std::any> parameters;
+  std::set<std::string> configured_null_; // parameters a configuration gave as an explicit null connection
   // Enclosing lexical scopes, innermost first. Parameter lookup resolves
   // local parameters, then these frames in order, then the process-wide
   // globals() (the outermost scope).
@@ -232,12 +233,10 @@ public:
         dump_log_ += line;
         fmt::print("{}", line);
       }
-      if constexpr (std::is_pointer_v<T>) {
-        // A module that can do without a connection reads it as optional.
-        if (!optional && *found.value == nullptr) {
-          fmt::print("[MODULE] [{}] ERROR: parameter {} is a connection this module requires; it cannot be null\n", module_name, name);
-          exit(-1);
-        }
+      // A module that can do without a connection reads it as optional.
+      if (!optional && configured_null_.count(name) != 0) {
+        fmt::print("[MODULE] [{}] ERROR: parameter {} is a connection this module requires; it cannot be null\n", module_name, name);
+        exit(-1);
       }
       return *found.value;
     }
@@ -346,6 +345,9 @@ public:
   bool has_parent() const { return parent.has_value() && parent.type() != typeid(std::nullptr_t); }
 
   // Store a pre-built std::any directly (avoids double-wrapping when passing resolved references)
+  // Note that a configuration wrote this parameter as a null connection ({"null": ...}).
+  void mark_configured_null(const std::string& name) { configured_null_.insert(name); }
+
   ModuleBuilder& add_raw_parameter(std::string name, std::any value)
   {
     parameters[name] = std::move(value);

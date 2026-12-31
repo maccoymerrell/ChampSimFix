@@ -81,8 +81,7 @@ json variable_value(const std::string& vn, const json& root, const json& cli_arg
   if (fallback != nullptr) {
     fmt::print("[ENVIRONMENT] ERROR: $-variable '{}' (used at {}) is defined in terms of itself\n", vn, where);
   } else if (vn.size() > 5 && vn.compare(0, 5, "trace") == 0 && std::all_of(std::next(std::begin(vn), 5), std::end(vn), ::isdigit)) {
-    fmt::print("[ENVIRONMENT] ERROR: the configuration reads ${0} (used at {1}), but fewer than {2} traces were given on the command line\n", vn, where,
-               std::stoul(vn.substr(5)) + 1);
+    fmt::print("[ENVIRONMENT] ERROR: the configuration reads ${} (used at {}), but that many traces were not given on the command line\n", vn, where);
   } else {
     fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used at {1}) was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, where);
   }
@@ -146,7 +145,7 @@ void check_module_declarations(const json& children, const std::string& where, s
 // The root keys the environment reads itself.
 void check_root(const json& config)
 {
-  const auto is_count = [](const json& value) { return value.is_number_unsigned(); };
+  const auto is_count = [](const json& value) { return value.is_number_integer() && (value.is_number_unsigned() || value.get<int64_t>() >= 0); };
   const auto is_power_of_two = [is_count](const json& value) {
     return is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
   };
@@ -157,13 +156,13 @@ void check_root(const json& config)
   if (config.contains("block_size") && (!is_power_of_two(config["block_size"]) || config["block_size"].get<uint64_t>() < 2)) {
     malformed(where, "\"block_size\" must be a power of two, in bytes");
   }
-  if (config.contains("page_size")
-      && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64}))) {
-    malformed(where, "\"page_size\" must be a power of two, in bytes, and larger than a block");
+  if (config.contains("page_size") && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64})
+                                       || config["page_size"].get<uint64_t>() > std::numeric_limits<unsigned>::max())) {
+    malformed(where, "\"page_size\" must be a power of two, in bytes, larger than a block and below 4 GiB");
   }
   for (const auto* key : {"num_consumers", "num_producer_groups"}) {
-    if (config.contains(key) && !is_count(config[key])) {
-      malformed(where, fmt::format("\"{}\" must be a whole number that is not negative", key));
+    if (config.contains(key) && (!is_count(config[key]) || config[key].get<uint64_t>() == 0)) {
+      malformed(where, fmt::format("\"{}\" must be a positive whole number", key));
     }
   }
   if (config.contains("globals") && !config["globals"].is_object()) {
@@ -233,6 +232,9 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
   std::any converted;
   if (champsim::type_registry::try_convert(val, converted)) {
     builder.add_raw_parameter(key, std::move(converted));
+    if (val.is_object() && val.contains("null")) {
+      builder.mark_configured_null(key);
+    }
   }
 }
 

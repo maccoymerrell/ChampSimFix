@@ -186,6 +186,14 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       app2.add_option("--simulation_instructions", simulation_instructions, "[deprecated] use --simulation-instructions instead")->excludes(sim_instr_option);
   json_option =
       app2.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
+  // Legacy env requires exactly legacy_num_producers traces; explicit envs allow any (resolved via $traceN).
+  auto* trace_option = app2.add_option("traces", trace_names, "The paths to the traces");
+  if (is_legacy_env) {
+    trace_option->required()->expected(static_cast<int>(legacy_num_producers))->check(CLI::ExistingFile);
+  } else {
+    trace_option->check(CLI::ExistingFile);
+  }
+
   std::map<std::string, CLI::Option*> dynamic_cli_options;
   for (auto& [vn, val] : dynamic_cli_vars) {
     try {
@@ -194,14 +202,6 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       fmt::print("ERROR: the configuration uses the variable ${0}, but --{0} cannot be made an option: it is already one, or is not a valid name\n", vn);
       return 1;
     }
-  }
-
-  // Legacy env requires exactly legacy_num_producers traces; explicit envs allow any (resolved via $traceN).
-  auto* trace_option = app2.add_option("traces", trace_names, "The paths to the traces");
-  if (is_legacy_env) {
-    trace_option->required()->expected(static_cast<int>(legacy_num_producers))->check(CLI::ExistingFile);
-  } else {
-    trace_option->check(CLI::ExistingFile);
   }
 
   CLI11_PARSE(app2, argc, argv);
