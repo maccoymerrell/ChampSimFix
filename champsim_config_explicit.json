@@ -144,7 +144,7 @@
       "name": "DRAM",
       "module": "memory_controller",
       "model": "DEFAULT_MEMORY_CONTROLLER",
-      "dbus_period": {"time": "312p"},
+      "dbus_period": {"time": "312.5p"},
       "mc_period": {"time": "625p"},
       "n_rp": 24,
       "n_rcd": 24,
