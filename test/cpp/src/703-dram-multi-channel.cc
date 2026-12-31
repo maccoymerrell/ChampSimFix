@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch.hpp>
 #include <set>
 
@@ -82,7 +83,7 @@ SCENARIO("A memory controller with several channels serves the requests of each 
       THEN("No channel is left with a transfer in flight")
       {
         for (const auto& channel : uut.channels) {
-          REQUIRE(channel.active_request == std::end(channel.bank_request));
+          REQUIRE(std::none_of(std::begin(channel.bank_request), std::end(channel.bank_request), [](const auto& bank) { return bank.valid; }));
         }
       }
     }

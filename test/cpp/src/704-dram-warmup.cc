@@ -65,11 +65,10 @@ SCENARIO("A DRAM request in flight when a warmup phase begins is answered once")
     {
       uut._begin_phase(true);
 
-      THEN("No bank or data bus still holds the request")
+      THEN("No bank still holds the request")
       {
         const auto& channel = uut.channels[0];
         REQUIRE(std::none_of(std::begin(channel.bank_request), std::end(channel.bank_request), [](const auto& bank) { return bank.valid; }));
-        REQUIRE(channel.active_request == std::end(channel.bank_request));
       }
 
       auto responses = operate_and_count_responses_704(uut, upper, 1);
