@@ -146,7 +146,9 @@ class default_phase_controller : public champsim::modules::phase_controller
   using consumer_health = champsim::modules::packet_consumer::consumer_health;
 
   // Configuration (from builder)
-  int deadlock_cycles_ = 500;
+  static constexpr int unset_deadlock_cycles = -1;
+  int deadlock_cycles_ = unset_deadlock_cycles;
+  champsim::modules::environment_module* environment_ = nullptr;
   uint64_t health_period_ = 10000000;
   bool complete_all_on_eof_ = true;
 
@@ -198,7 +200,7 @@ class default_phase_controller : public champsim::modules::phase_controller
             malformed(fmt::format("a phase has no \"{}\" (its keys are name, length, is_warmup and roi)", key));
           }
           if ((key == "name" && !value.is_string()) || (is_flag && !value.is_boolean())
-              || (key == "length" && !value.is_number_unsigned())) {
+              || (key == "length" && (!value.is_number_integer() || (!value.is_number_unsigned() && value.get<long long>() < 0)))) {
             malformed(fmt::format("a phase's \"{}\" must be a {}", key, key == "name" ? "string" : is_flag ? "boolean" : "whole number that is not negative"));
           }
         }
@@ -254,8 +256,10 @@ public:
       : phase_controller(builder.get_parent<champsim::modules::environment_module>(), parse_governed(builder)), phases_(parse_phases(builder)),
         current_phase_(std::cend(phases_)) // sentinel: not yet started
   {
-    // Default to the environment's dynamic threshold; a config "deadlock_cycles" overrides.
-    deadlock_cycles_ = builder.get_parameter<int>("deadlock_cycles", true, builder.get_parent<champsim::modules::environment_module>()->get_deadlock_cycles());
+    // Default to the environment's dynamic threshold; a config "deadlock_cycles" overrides. The environment
+    // settles its threshold once every module is built, so the default is read when the first phase begins.
+    environment_ = builder.get_parent<champsim::modules::environment_module>();
+    deadlock_cycles_ = builder.get_parameter<int>("deadlock_cycles", true, unset_deadlock_cycles);
     health_period_ = builder.get_parameter<uint64_t>("health_period", true, 10000000ULL);
     complete_all_on_eof_ = builder.get_parameter<std::string>("eof_policy", true, std::string{"complete_all"}) != "complete_consumer";
 
@@ -279,6 +283,9 @@ public:
     // returns without consuming this call's progress. The orchestrator re-calls advance() to start a
     // phase — after it has collected the ended phase's stats — so it never begins/ends phases itself.
     if (!phase_begun_) {
+      if (deadlock_cycles_ == unset_deadlock_cycles) {
+        deadlock_cycles_ = environment_->get_deadlock_cycles();
+      }
       auto next_phase = (current_phase_ == std::cend(phases_)) ? std::cbegin(phases_) : std::next(current_phase_);
       if (next_phase == std::cend(phases_)) {
         return status::DONE;

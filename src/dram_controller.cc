@@ -41,6 +41,10 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
                       builder.get_parameter<std::size_t>("columns"), builder.get_parameter<std::size_t>("ranks"), builder.get_parameter<std::size_t>("rows")),
       data_bus_period(builder.get_parameter<champsim::chrono::picoseconds>("dbus_period"))
 {
+  if (data_bus_period <= champsim::chrono::picoseconds::zero()) {
+    fmt::print("[MODULE] [{}] ERROR: the data bus period must be positive\n", builder.get_name());
+    std::exit(-1);
+  }
   auto num_channels = address_mapping.channels();
   // A channel keeps an iterator into its own bank requests, so it must not be relocated once built.
   channels.reserve(num_channels);

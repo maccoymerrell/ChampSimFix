@@ -237,7 +237,9 @@ Parameters::
 A configuration that refers to ``$simulation_instructions`` takes its simulation length from
 ``-i``, so running it without ``-i`` is an error.
 
-``deadlock_cycles`` defaults to 500, ``health_period`` to 10000000. For the controller the
+``health_period`` defaults to 10000000. ``deadlock_cycles`` defaults to an estimate the
+environment makes from the configured latencies: three times the sum of every time parameter
+divided by the shortest one, and at least 500. For the controller the
 legacy format builds, ``deadlock_cycles`` is 500000 times the ratio, rounded down, of the
 fastest clock frequency to the slowest among the cores, caches, page-table walkers and memory
 controller: 1000000 for the default configuration.
@@ -330,7 +332,7 @@ default), else the entry of that name in the root ``"globals"``; such a value ma
 separate switch for choosing listeners; declaring them is how you choose them.
 
 A ``$var`` may stand for any string value in an explicit configuration, including a module's
-``"model"`` and the string inside a typed value: ``{"time": "$cp"}`` with ``--cp 200p``. The
+``"model"``, a phase's ``"length"`` and the string inside a typed value: ``{"time": "$cp"}`` with ``--cp 200p``. The
 typed wrapper stays in the configuration; ``"clock_period": "$cp"`` is not read as a time. A
 variable named like an existing option (``$json``, ``$config``) is an error, and ``--help``
 does not list the options that variables create.
