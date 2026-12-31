@@ -83,7 +83,7 @@ std::any parse_frequency(const json& val)
   return champsim::chrono::picoseconds{static_cast<int64_t>(period)};
 }
 
-// "time": "200n"  →  champsim::chrono::picoseconds
+// "time": "200n"  →  champsim::chrono::{pico,nano,micro,milli,}seconds
 std::any parse_time(const json& val)
 {
   auto s = text_of(val);
@@ -91,15 +91,24 @@ std::any parse_time(const json& val)
   auto picoseconds_per_unit = lookup_multiplier(suffix, {{"p", 1LL}, {"n", 1000LL}, {"u", 1000000LL}, {"m", 1000000000LL}, {"s", 1000000000000LL}}, s);
   if (value < 0 || value * static_cast<double>(picoseconds_per_unit) >= max_value)
     throw std::invalid_argument(fmt::format("a time cannot be negative or 2^{} picoseconds and above", max_value_bits));
-  // A whole number of the unit is scaled exactly. A fraction of a unit ("0.25n") is scaled before
-  // it is rounded, so it is not rounded away.
-  if (const auto whole = static_cast<int64_t>(value); static_cast<double>(whole) == value)
-    return champsim::chrono::picoseconds{whole * picoseconds_per_unit};
+  // A whole number keeps its own unit. A fraction of a unit ("0.25n") is kept in picoseconds,
+  // scaled before it is rounded, so it is not rounded away.
+  if (const auto whole = static_cast<int64_t>(value); static_cast<double>(whole) == value) {
+    if (suffix == "n")
+      return champsim::chrono::nanoseconds{whole};
+    if (suffix == "u")
+      return champsim::chrono::microseconds{whole};
+    if (suffix == "m")
+      return champsim::chrono::milliseconds{whole};
+    if (suffix == "s")
+      return champsim::chrono::seconds{whole};
+    return champsim::chrono::picoseconds{whole};
+  }
   return champsim::chrono::picoseconds{static_cast<int64_t>(std::round(value * static_cast<double>(picoseconds_per_unit)))};
 }
 
-// A time held in one unit can be read in another when it is a whole number of that unit:
-// {"time": "1n"} can be read in nanoseconds or picoseconds, but not in microseconds.
+// A time held in one unit can be read in any other, rounded to the nearest whole of the unit it is read in:
+// {"time": "1500p"} reads as 1500 picoseconds or 2 nanoseconds.
 template <typename To, typename From>
 void register_duration_conversion()
 {
@@ -107,10 +116,9 @@ void register_duration_conversion()
     const auto* from = std::any_cast<From>(&stored);
     if (from == nullptr)
       return {};
-    const auto to = std::chrono::duration_cast<To>(*from);
-    if (std::chrono::duration_cast<From>(to) != *from)
-      return {}; // not a whole number of the requested unit
-    return to;
+    if (const auto to = std::chrono::duration_cast<To>(*from); std::chrono::duration_cast<From>(to) == *from)
+      return to; // a whole number of the requested unit, kept exact
+    return To{std::llround(std::chrono::duration<double, typename To::period>(*from).count())};
   });
 }
 
