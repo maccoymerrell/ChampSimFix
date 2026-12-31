@@ -448,6 +448,21 @@ TEST_CASE("A phase list accepts every form a phase may take")
     CHECK(seen[4].length == 50);
   }
 
+  SECTION("warmup_length and simulation_length, read from the controller's own declaration only")
+  {
+    // An enclosing scope that holds both lengths: neither reaches a controller that leaves it out
+    auto enclosing = std::make_shared<const std::map<std::string, std::any>>(
+        std::map<std::string, std::any>{{"warmup_length", uint64_t{500}}, {"simulation_length", uint64_t{700}}});
+    auto seen = phases_of(fixture.controller(
+        champsim::modules::ModuleBuilder("pc_forms_own", "PHASE_CONTROLLER").push_scope_frame(enclosing).add_parameter("simulation_length", uint64_t{100})));
+
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[0].is_warmup);
+    CHECK(seen[0].length == 0);
+    CHECK_FALSE(seen[1].is_warmup);
+    CHECK(seen[1].length == 100);
+  }
+
   SECTION("a length written as a whole number in any notation, zero included")
   {
     auto phases = nlohmann::json::parse(R"([{"length": 0}, {"length": 64.0}, {"length": 1e3}])");
