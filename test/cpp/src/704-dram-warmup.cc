@@ -23,7 +23,7 @@ champsim::channel::request_type read_of_704(uint64_t block)
 void operate_until_in_flight_704(MEMORY_CONTROLLER& uut)
 {
   auto in_flight = [&uut] {
-    const auto& banks = uut.channels[0].bank_request;
+    const auto& banks = uut.channels[0].bank_requests();
     return std::any_of(std::begin(banks), std::end(banks), [](const auto& bank) { return bank.valid; });
   };
   for (int cycle = 0; cycle < 100 && !in_flight(); ++cycle) {
@@ -68,7 +68,7 @@ SCENARIO("A DRAM request in flight when a warmup phase begins is answered once")
       THEN("No bank still holds the request")
       {
         const auto& channel = uut.channels[0];
-        REQUIRE(std::none_of(std::begin(channel.bank_request), std::end(channel.bank_request), [](const auto& bank) { return bank.valid; }));
+        REQUIRE(std::none_of(std::begin(channel.bank_requests()), std::end(channel.bank_requests()), [](const auto& bank) { return bank.valid; }));
       }
 
       auto responses = operate_and_count_responses_704(uut, upper, 1);

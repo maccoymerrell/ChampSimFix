@@ -83,7 +83,7 @@ SCENARIO("A memory controller with several channels serves the requests of each 
       THEN("No channel is left with a transfer in flight")
       {
         for (const auto& channel : uut.channels) {
-          REQUIRE(std::none_of(std::begin(channel.bank_request), std::end(channel.bank_request), [](const auto& bank) { return bank.valid; }));
+          REQUIRE(std::none_of(std::begin(channel.bank_requests()), std::end(channel.bank_requests()), [](const auto& bank) { return bank.valid; }));
         }
       }
     }
