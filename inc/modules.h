@@ -235,8 +235,7 @@ public:
       }
       // A module that can do without a connection reads it as optional.
       if (!optional && configured_null_.count(name) != 0) {
-        fmt::print("[MODULE] [{}] ERROR: parameter {} is a connection this module requires; it cannot be null\n", module_name, name);
-        exit(-1);
+        bad_parameter(name, "is a connection this module requires; it cannot be null");
       }
       return *found.value;
     }
@@ -253,16 +252,27 @@ public:
   }
 
   /**
-   * Retrieve a required parameter whose value must be at least ``lowest``.
+   * Stop the simulator because this module cannot use the value given for a parameter.
+   * The message names the module and the parameter; ``requirement`` completes the
+   * sentence "parameter <name> ...", e.g. ``"must be a power of two"``.
+   */
+  [[noreturn]] void bad_parameter(const std::string& name, const std::string& requirement) const
+  {
+    fmt::print("[MODULE] [{}] ERROR: parameter {} {}\n", module_name, name, requirement);
+    exit(-1);
+  }
+
+  /**
+   * Retrieve a parameter whose value must be at least ``lowest``.
    * The simulator exits with an error naming the parameter otherwise.
+   * ``optional`` and ``default_value`` are as for get_parameter; the default is not held to the bound.
    */
   template <typename T>
-  T get_parameter_at_least(std::string name, T lowest) const
+  T get_parameter_at_least(std::string name, T lowest, bool optional = false, T default_value = T{}) const
   {
-    auto value = get_parameter<T>(name);
-    if (value < lowest) {
-      fmt::print("[MODULE] [{}] ERROR: parameter {} must be at least {}\n", module_name, name, lowest);
-      exit(-1);
+    auto value = get_parameter<T>(name, optional, default_value);
+    if (value < lowest && lookup_parameter<T>(name).value.has_value()) {
+      bad_parameter(name, fmt::format("must be at least {}", lowest));
     }
     return value;
   }
@@ -282,9 +292,9 @@ private:
       try {
         return std::optional<T>{std::any_cast<T>(a)};
       } catch (const std::bad_any_cast&) {
-        if (!champsim::numeric_any_fits<T>(a)) {
-          fmt::print("[MODULE] [{}] ERROR: the value given for parameter {} is negative, fractional or too large for it\n", module_name, name);
-          exit(-1);
+        if (long double given{}; !champsim::numeric_any_fits<T>(a) && champsim::numeric_any_cast(a, given)) {
+          bad_parameter(name, fmt::format("is given as {}, which is negative, fractional or too large for the {} the module reads", given,
+                                          champsim::readable_type_name(typeid(T))));
         }
         T result{};
         if (champsim::numeric_any_cast(a, result))
@@ -359,10 +369,10 @@ public:
   // Internal check: parent has been set to a typed pointer (not the default std::nullptr_t)
   bool has_parent() const { return parent.has_value() && parent.type() != typeid(std::nullptr_t); }
 
-  // Store a pre-built std::any directly (avoids double-wrapping when passing resolved references)
   // Note that a configuration wrote this parameter as a null connection ({"null": ...}).
   void mark_configured_null(const std::string& name) { configured_null_.insert(name); }
 
+  // Store a pre-built std::any directly (avoids double-wrapping when passing resolved references)
   ModuleBuilder& add_raw_parameter(std::string name, std::any value)
   {
     parameters[name] = std::move(value);

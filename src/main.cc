@@ -39,6 +39,7 @@
 #include "phase_controller.h"
 #include "phase_info.h"
 #include "stats_printer.h"
+#include "type_registry.h"
 #include "vmem.h"
 
 namespace champsim
@@ -49,10 +50,10 @@ std::vector<phase_stats> main(modules::environment_module& env);
 // Collect all $varname references from a JSON document (recursive).
 static void collect_config_vars(const nlohmann::json& node, std::set<std::string>& out_vars, int depth = 0)
 {
-  constexpr int max_depth = 256;
+  constexpr int max_depth = 256; // deeper nesting is refused before it can exhaust the stack
   if (depth > max_depth) {
     fmt::print("ERROR: the configuration is nested more than {} levels deep\n", max_depth);
-    std::exit(1);
+    std::exit(-1);
   }
   if (node.is_string()) {
     const auto& s = node.get<std::string>();
@@ -70,7 +71,6 @@ static void collect_config_vars(const nlohmann::json& node, std::set<std::string
 
 int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 {
-
   CLI::App app{"A microarchitecture simulator for research and education"};
 
   std::string config_file_path;
@@ -132,17 +132,17 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       }
     } else {
       fmt::print("ERROR: cannot open the configuration file {}\n", config_file_path);
-      return 1;
+      return -1;
     }
   }
   if (!config_json.is_object()) {
     fmt::print("ERROR: the configuration must be a JSON object\n");
-    return 1;
+    return -1;
   }
   for (const auto& [key, expected] : {std::pair{"environment", nlohmann::json::value_t::string}, std::pair{"cycle_skip", nlohmann::json::value_t::boolean}}) {
     if (config_json.contains(key) && config_json[key].type() != expected) {
       fmt::print("ERROR: the configuration's \"{}\" must be a {}\n", key, expected == nlohmann::json::value_t::string ? "string" : "boolean");
-      return 1;
+      return -1;
     }
   }
 
@@ -156,12 +156,13 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   bool is_legacy_env = (env_model == "LEGACY_ENVIRONMENT");
   if (is_legacy_env && config_json.contains("children")) {
     fmt::print("ERROR: the configuration declares \"children\", which only the explicit format reads; add \"environment\": \"ENVIRONMENT\"\n");
-    return 1;
+    return -1;
   }
   if (const auto num_cores = config_json.find("num_cores");
-      num_cores != config_json.end() && !num_cores->is_boolean() && (!num_cores->is_number() || (is_legacy_env && num_cores->get<double>() < 1))) {
-    fmt::print("ERROR: the configuration's \"num_cores\" must be a positive whole number\n");
-    return 1;
+      num_cores != config_json.end()
+      && (!champsim::type_registry::is_count(*num_cores) || num_cores->get<uint64_t>() < 1 || num_cores->get<uint64_t>() > std::numeric_limits<int>::max())) {
+    fmt::print("ERROR: the configuration's \"num_cores\" must be a whole number from 1 to {}\n", std::numeric_limits<int>::max());
+    return -1;
   }
   // CLI expects one trace per packet producer. The legacy env spawns one producer per core,
   // so its producer count == num_cores; explicit envs declare producers in the config and accept any count.
@@ -214,7 +215,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       dynamic_cli_options[vn] = app2.add_option("--" + vn, val, "Config variable: $" + vn);
     } catch (const CLI::Error&) {
       fmt::print("ERROR: the configuration uses the variable ${0}, but --{0} cannot be made an option: it is already one, or is not a valid name\n", vn);
-      return 1;
+      return -1;
     }
   }
 
@@ -222,7 +223,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 
   if (warmup_instructions < 0 || simulation_instructions < 0) {
     fmt::print("ERROR: the numbers of warmup and simulation instructions cannot be negative\n");
-    return 1;
+    return -1;
   }
 
   const bool warmup_given = (warmup_instr_option->count() > 0) || (deprec_warmup_instr_option->count() > 0);
@@ -239,7 +240,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   // A configuration that asks for $simulation_instructions takes its simulation length from -i; there is none to give it otherwise.
   if (!simulation_given && raw_config_vars.count("simulation_instructions") != 0) {
     fmt::print("ERROR: this configuration takes its simulation length from $simulation_instructions; pass -i\n");
-    return 1;
+    return -1;
   }
 
   if (simulation_given && !warmup_given) {
@@ -306,8 +307,8 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   // A module that cannot get its memory says so as it is built. From here on, running out of memory
   // is reported wherever it happens, including where an exception could not be.
   std::set_new_handler([] {
-    fmt::print("ERROR: the configuration asks for more memory than is available\n");
-    std::exit(1);
+    fmt::print("ERROR: the simulation ran out of memory\n");
+    std::exit(-1);
   });
 
   fmt::print("\n*** ChampSim Multicore Out-of-Order Simulator ***\n");

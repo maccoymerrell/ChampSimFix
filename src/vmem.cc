@@ -17,7 +17,6 @@
 #include "vmem.h"
 
 #include <cassert>
-#include <stdexcept>
 #include <fmt/core.h>
 
 #include "champsim.h"
@@ -29,10 +28,10 @@ using namespace champsim::data::data_literals;
 namespace
 {
 // Where a page-table page sits within a page. A page-table page cannot be the larger of the two.
-champsim::dynamic_extent pte_page_extent(unsigned log2_page_size, champsim::data::bytes pte_page_size)
+champsim::dynamic_extent pte_page_extent(const champsim::modules::ModuleBuilder& builder, unsigned log2_page_size, champsim::data::bytes pte_page_size)
 {
   if (champsim::lg2(pte_page_size.count()) > log2_page_size) {
-    throw std::invalid_argument{"page_table_page_size is larger than page_size"};
+    builder.bad_parameter("page_table_page_size", "must not be larger than page_size");
   }
   return champsim::dynamic_extent{champsim::data::bits{log2_page_size}, champsim::data::bits{champsim::lg2(pte_page_size.count())}};
 }
@@ -44,13 +43,13 @@ VirtualMemory::VirtualMemory(champsim::modules::ModuleBuilder builder)
       minor_fault_penalty(builder.get_parameter<champsim::chrono::clock::duration>("minor_fault_penalty")),
       pt_levels(builder.get_parameter<std::size_t>("page_table_levels")), pte_page_size(builder.get_parameter<champsim::data::bytes>("page_table_page_size")),
       page_size_(builder.get_parameter<unsigned>("page_size", true, 4096u)), log2_page_size_(builder.get_parameter<unsigned>("log2_page_size", true, 12u)),
-      next_pte_page(pte_page_extent(log2_page_size_, pte_page_size), 0)
+      next_pte_page(pte_page_extent(builder, log2_page_size_, pte_page_size), 0)
 {
   assert(pte_page_size > 1_kiB);
   assert(champsim::is_power_of_2(pte_page_size.count()));
   if (const auto address_bits = champsim::to_underlying(champsim::address::bits);
       pt_levels > address_bits || log2_page_size_ + champsim::lg2(pte_page_size.count()) * pt_levels > address_bits) {
-    throw std::invalid_argument{"page_table_levels tables of page_table_page_size above a page need more bits than an address has"};
+    builder.bad_parameter("page_table_levels", "tables of page_table_page_size above a page need more bits than an address has");
   }
 
   champsim::page_number last_vpage{

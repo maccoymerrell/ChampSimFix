@@ -279,8 +279,8 @@ public:
         virtual_prefetch(builder.get_parameter<bool>("virtual_prefetch")),
         pref_activate_mask(builder.get_parameter<std::vector<access_type>>("pref_activate_mask"))
   {
-    if (OFFSET_BITS > champsim::address::bits) {
-      throw std::invalid_argument{"offset_bits is larger than the width of an address"};
+    if (OFFSET_BITS >= champsim::address::bits) {
+      builder.bad_parameter("offset_bits", fmt::format("must be less than the {} bits of an address", champsim::to_underlying(champsim::address::bits)));
     }
     // Construct prefetcher submodules
     for (const auto& sub : builder.get_submodules("prefetcher", true))

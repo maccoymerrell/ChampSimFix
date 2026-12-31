@@ -232,7 +232,7 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
 
   // Everything else: typed objects via named-type registrations, bare scalars/arrays via kind defaults.
   std::any converted;
-  if (champsim::type_registry::try_convert(val, converted)) {
+  if (champsim::type_registry::try_convert(val, converted, fmt::format("'{}' {}", mod_name, key))) {
     builder.add_raw_parameter(key, std::move(converted));
     if (val.is_object() && val.contains("null")) {
       builder.mark_configured_null(key);
