@@ -274,8 +274,7 @@ Each entry needs a ``length``, a whole number. ``name`` defaults to ``"Phase"``,
 to ``false`` and ``roi`` to the opposite of ``is_warmup``; a ``_comment`` is allowed and any
 other key is an error.
 ``"phases"`` cannot be given together with ``warmup_length`` or ``simulation_length``. When
-those two are used, one that is left out takes the root-level key of that name, and is 0
-without one.
+those two are used, one that is left out is 0.
 
 **Multiple controllers.** A configuration may declare any number of phase controllers.
 Each governs a set of ``module_lifecycle`` modules, named by reference in

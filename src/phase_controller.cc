@@ -218,8 +218,9 @@ class default_phase_controller : public champsim::modules::phase_controller
         phases.push_back(pi);
       }
     } else if (has_lengths) {
-      uint64_t wlen = builder.get_parameter<uint64_t>("warmup_length", true, 0ULL);
-      uint64_t slen = builder.get_parameter<uint64_t>("simulation_length", true, 0ULL);
+      // Read from this controller's own declaration only: a length it leaves out is 0, whatever an enclosing scope holds
+      uint64_t wlen = builder.has_parameter("warmup_length") ? builder.get_parameter<uint64_t>("warmup_length") : 0ULL;
+      uint64_t slen = builder.has_parameter("simulation_length") ? builder.get_parameter<uint64_t>("simulation_length") : 0ULL;
       phases = {
           champsim::phase_info{"Warmup", true, false, wlen},
           champsim::phase_info{"Simulation", false, true, slen},
