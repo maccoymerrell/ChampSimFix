@@ -35,15 +35,16 @@ ooo_model_instr apply_branch_target(ooo_model_instr branch, const ooo_model_inst
 template <template <class, class> typename R, typename T>
 champsim::tracereader get_tracereader_for_type(std::string fname, uint8_t cpu)
 {
-  if (bool is_gzip_compressed = (fname.substr(std::size(fname) - 2) == "gz"); is_gzip_compressed) {
+  const auto extension = std::size(fname) < 2 ? std::string{} : fname.substr(std::size(fname) - 2);
+  if (bool is_gzip_compressed = (extension == "gz"); is_gzip_compressed) {
     return champsim::tracereader{R<T, champsim::inf_istream<champsim::decomp_tags::gzip_tag_t<>>>(cpu, fname)};
   }
 
-  if (bool is_lzma_compressed = (fname.substr(std::size(fname) - 2) == "xz"); is_lzma_compressed) {
+  if (bool is_lzma_compressed = (extension == "xz"); is_lzma_compressed) {
     return champsim::tracereader{R<T, champsim::inf_istream<champsim::decomp_tags::lzma_tag_t<>>>(cpu, fname)};
   }
 
-  if (bool is_bzip2_compressed = (fname.substr(std::size(fname) - 3) == "bz2"); is_bzip2_compressed) {
+  if (bool is_bzip2_compressed = (std::size(fname) >= 3 && fname.substr(std::size(fname) - 3) == "bz2"); is_bzip2_compressed) {
     return champsim::tracereader{R<T, champsim::inf_istream<champsim::decomp_tags::bzip2_tag_t>>(cpu, fname)};
   }
 
