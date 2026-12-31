@@ -44,7 +44,7 @@ struct packet_consumer {
   // [0, num_consumers); they key per-consumer resources (replacement
   // tables, stats, phase tracking) and default the producer id of attached
   // producers. See origin.h. Standalone instances (unit tests) keep the
-  // default of 0, matching the historical single-core default.
+  // default of 0, as a single core has.
   int consumer_id() const { return consumer_id_; }
   // The instance name this consumer was configured under (set by the
   // module factory). Use champsim::identities() for id <-> name lookups.
