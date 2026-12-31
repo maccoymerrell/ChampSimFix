@@ -52,8 +52,6 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
     throw std::invalid_argument{"channels, ranks, bankgroups, banks, rows and columns together address more than 2^62 bytes"};
   }
   auto num_channels = address_mapping.channels();
-  // A channel keeps an iterator into its own bank requests, so it must not be relocated once built.
-  channels.reserve(num_channels);
   for (std::size_t i{0}; i < num_channels; ++i) {
     channels.emplace_back(
         data_bus_period, builder.get_parameter<champsim::chrono::picoseconds>("mc_period"), builder.get_parameter<std::size_t>("n_rp"),
