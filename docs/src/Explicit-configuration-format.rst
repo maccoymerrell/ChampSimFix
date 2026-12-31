@@ -183,7 +183,9 @@ A channel that feeds a first-level cache (L1I, L1D, ITLB or DTLB) sets
 ``"match_offset_bits": true``, as does that cache itself; every other channel and cache
 sets it to ``false``. In a cache it selects how a write that misses is handled: with
 ``true`` the block is fetched from the lower level like a read, with ``false`` it is written
-without being fetched.
+without being fetched. It also selects the addresses the cache hands to its prefetchers and
+replacement policy: with ``true`` they keep their offset bits, with ``false`` those bits are
+zero. A channel requires the key but does not use its value.
 
 ----------------------------------
 Caches, Translation and Memory
@@ -387,7 +389,7 @@ Debugging with --dump
 Use ``--dump`` to see the fully-resolved module hierarchy that ChampSim constructs from
 your config. This is useful for verifying that modules are connected correctly::
 
-    bin/champsim --config my_config.json --dump -i 1000000 trace.champsimtrace.xz
+    bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz
 
 This prints every module, its parameters, and its connections to stdout. The modules are
 printed as they are built, before the simulation starts, so the command needs what a run
@@ -409,12 +411,12 @@ top-level ``"globals"`` object is equivalent for those who prefer it spelled out
 
 The reserved top-level keys are ``children``, ``globals``, ``environment``, ``cycle_skip``,
 ``num_cores``, ``phases``, ``name``, ``module``, ``model``, ``_comment`` and
-``_description``. A global reaches every module that reads an optional parameter of that
+``_description``. A global reaches every module that reads a parameter of that
 name and is not given one itself: a top-level ``"frequency"``, ``"deadlock_cycles"`` or
 ``"repeat"`` sets the heartbeat's interval, a phase controller's threshold or every trace
-producer's ``repeat``. A phase controller's ``phases``, ``warmup_length`` and
-``simulation_length`` are the exception; they are read only from the controller's own
-declaration.
+producer's ``repeat``. A phase controller's ``phases`` is the exception; it is read only
+from the controller's own declaration. Its ``warmup_length`` and ``simulation_length`` are
+read from a global only when the controller declares the other of the two itself.
 
 A ``"globals"`` object on any module opens a *lexical scope*: its keys are visible to
 that module and everything beneath it in the tree, shadowing outer scopes, and shadowed

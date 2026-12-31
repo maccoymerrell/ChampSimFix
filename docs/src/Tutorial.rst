@@ -335,7 +335,7 @@ To pass parameters to the prefetcher, use the object form (see
 **Verify with** ``--dump`` — add ``--dump`` to see every module's parameters and
 connections, confirming your prefetcher was constructed with the right degree::
 
-    bin/champsim --config my_config.json --dump -i 1000000 trace.champsimtrace.xz
+    bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz
 
 .. _Tutorial_Replacement:
 
@@ -689,7 +689,7 @@ Part 5: Debugging Module Construction
 Use ``--dump`` to see every module that was constructed, its parameters, and its
 connections::
 
-    bin/champsim --config my_config.json --dump -i 1000000 trace.champsimtrace.xz
+    bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz
 
 Example output:
 
@@ -1005,7 +1005,7 @@ the prefetcher and replacement submodules::
       ]
     }
 
-Run ``bin/champsim --config my_config.json --dump -i 1000000 trace.champsimtrace.xz``
+Run ``bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz``
 and confirm the line::
 
     [llc_idx] created_module = xor_hash (set)
@@ -1253,7 +1253,7 @@ Every time you change a config parameter, confirm it took effect:
 
 .. code-block:: bash
 
-    bin/champsim --config redwood_cove.json --dump -i 1000000 trace.champsimtrace.xz | less
+    bin/champsim --config redwood_cove.json --dump -i 1000 trace.champsimtrace.xz | less
 
 Look for ``(default)`` tags — those indicate a parameter you thought you set
 but didn't (common after renames or typos).

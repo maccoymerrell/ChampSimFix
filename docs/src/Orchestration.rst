@@ -125,7 +125,7 @@ The core relies on each instruction it is handed:
 * Build the instruction from a trace record (``input_instr``, in ``inc/trace_instruction.h``)
   and the origin to stamp on it:
   ``ooo_model_instr{champsim::origin{consumer, producer_id()}, record}``, where ``consumer`` is
-  ``consumer_->consumer_id()``.
+  ``static_cast<champsim::origin::id_type>(consumer_->consumer_id())``.
 * ``consumer_``, the consumer the producer feeds, is null while the producer is constructed
   and set before the first ``peek()``.
 * Set ``instr_id``. Among all the instructions fed to one core the ids must be unique and
@@ -145,7 +145,7 @@ mixin. It is the orchestration layer's entire view of "the thing doing work":
 
     struct packet_consumer {
       int consumer_id() const;                     // hardware-context id, framework-assigned
-      virtual uint64_t sim_progress() const;       // cumulative packets completed
+      virtual uint64_t sim_progress() const;       // packets completed in the current phase
       virtual bool producers_eof() const;             // all attached producers exhausted
       virtual consumer_health check_health(uint64_t elapsed);  // periodic self-check
       virtual void reset_health();                 // re-baseline at phase start
@@ -212,6 +212,12 @@ these calls the modules are never reset and no statistics are collected:
 
 Override ``print_phase_plan()`` to print the plan at startup.
 
+The base class does not check that the governed set holds a packet consumer or that the
+controller has a phase to run; a controller of your own makes those checks itself. The
+threshold the environment derives for deadlock detection is read with
+``get_deadlock_cycles()`` on the environment. The environment sets it once every module is
+built, so read it in ``advance()``, not in the constructor.
+
 The generic shipped model is ``PHASE_CONTROLLER``. It is packet-agnostic and owns its own
 phase plan plus these generic mechanics over its governed set:
 
@@ -240,7 +246,8 @@ A configuration that refers to ``$simulation_instructions`` takes its simulation
 ``health_period`` defaults to 10000000. ``deadlock_cycles`` defaults to 500000 times the
 ratio, rounded down, of the fastest clock frequency to the slowest among the cores, caches,
 page-table walkers and memory controller, in either format: 1000000 for the default
-configuration.
+configuration. The explicit format takes every operable module into the ratio. A configured
+``deadlock_cycles`` must be at least 1.
 
 By default a trace producer replays (``repeat: true``): it reopens the trace at the end and
 never signals end-of-stream, so it feeds instructions until the consumer reaches the phase
@@ -264,9 +271,11 @@ arbitrary phase list::
     ]
 
 Each entry needs a ``length``, a whole number. ``name`` defaults to ``"Phase"``, ``is_warmup``
-to ``false`` and ``roi`` to the opposite of ``is_warmup``; any other key is an error.
+to ``false`` and ``roi`` to the opposite of ``is_warmup``; a ``_comment`` is allowed and any
+other key is an error.
 ``"phases"`` cannot be given together with ``warmup_length`` or ``simulation_length``. When
-those two are used, one that is left out is 0.
+those two are used, one that is left out takes the root-level key of that name, and is 0
+without one.
 
 **Multiple controllers.** A configuration may declare any number of phase controllers.
 Each governs a set of ``module_lifecycle`` modules, named by reference in
@@ -277,8 +286,8 @@ declared after them. The governed sets must be
 disjoint and together cover every ``module_lifecycle`` module — so each module hears phase
 edges from exactly one controller and its statistics are attributed unambiguously — which
 the environment validates at startup. Each set must include at least one packet consumer:
-a phase ends when its consumers have made their progress, so a controller without one is
-rejected. Each controller owns its own phase plan and drives it
+a phase ends when its consumers have made their progress, so ``PHASE_CONTROLLER`` stops
+with an error when it governs none. Each controller owns its own phase plan and drives it
 independently: the run aborts if *any* controller aborts and ends once *every* controller is
 DONE.
 
@@ -459,12 +468,14 @@ Discovery: Views and Enrollment
 ------------------------------------------
 
 The environment exposes every constructed module through ``view(interface_name)`` /
-``typed_view<T>(interface_name)``. Two aggregate keys cut across interfaces:
+``typed_view<T>(interface_name)``. Four aggregate keys cut across interfaces:
 
 * ``"operable"`` — every instance that inherits ``champsim::operable``, whether the
   *interface* or only the *model* inherits it. Anything in this view is ticked
   automatically by the orchestrator.
+* ``"module_lifecycle"`` — every instance that inherits ``champsim::module_lifecycle``.
 * ``"packet_consumer"`` — every instance that inherits ``packet_consumer``.
+* ``"packet_producer"`` — every instance that inherits ``packet_producer``.
 
 Submodule-created instances participate: when a parent constructs its children (a core
 its producers, a cache its prefetchers), each instance self-enrolls with the environment,
@@ -490,7 +501,15 @@ Modules opt into further orchestration roles by inheriting mixins:
   the phase, and once more when the phase ends. Reset your counters in ``begin_phase``, never
   in ``end_phase``.
 
-  Write plaintext lines and JSON into the same report; whatever you write appears in that
+  Write plaintext lines and JSON into the same report (``champsim::stat_report``, in
+  ``inc/stat_report.h``):
+
+  * ``out.line(text)`` appends one plaintext line.
+  * ``out.json()`` returns a builder that writes into the report's JSON object. On the
+    builder, ``add(name, value)`` sets a named value, ``push_back(name, value)`` appends to
+    a named array, and ``group(name)`` returns a builder for a nested object.
+
+  Whatever you write appears in that
   phase's results, keyed by your module's interface, model and name. Write nothing and your
   module simply has no statistics. ``operable`` already inherits this, so a cache or a core
   need only override the hooks; a module that is not operable may inherit it directly. Each

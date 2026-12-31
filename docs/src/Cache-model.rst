@@ -53,7 +53,9 @@ These parameters can be set in the JSON configuration file (see
     If ``true``, prefetch requests are treated as demand loads.
 
 ``match_offset_bits``
-    If ``true``, matching includes the offset bits.
+    If ``true``, a write that misses is fetched from the lower level like a read, and the
+    addresses handed to the prefetchers and the replacement policy keep their offset bits.
+    If ``false``, such a write is written without being fetched, and those bits are zero.
 
 ``virtual_prefetch``
     If ``true``, prefetcher operates on virtual addresses.
