@@ -760,6 +760,10 @@ unsigned long DRAM_ADDRESS_MAPPING::swizzle_bits(champsim::address address, unsi
   champsim::address_slice row{get<SLICER_ROW_IDX>(address_slicer), address};
   unsigned long permute_field = field;
 
+  // With one bank in one bank group there are no bits to permute, and a segment of no bits would never reach the end of the row
+  if (segment_size == 0) {
+    return permute_field;
+  }
   for (champsim::dynamic_extent subextent{champsim::data::bits{0}, segment_size}; subextent.upper <= row.upper_extent();
        subextent = champsim::dynamic_extent{subextent.upper, segment_size}) {
     permute_field ^= row.slice(subextent).slice(champsim::dynamic_extent{segment_offset, field_bits}).to<unsigned long>();
