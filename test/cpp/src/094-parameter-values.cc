@@ -265,6 +265,18 @@ TEST_CASE("A time can be read in any unit, rounded to the nearest whole of it")
   CHECK(builder.get_parameter<champsim::chrono::microseconds>("fraction_of_a_nanosecond").count() == 0);
 }
 
+TEST_CASE("A size can be read in any unit, rounded to the nearest whole of it")
+{
+  ModuleBuilder builder{"t094_sizes", "none"};
+  builder.add_raw_parameter("in_bytes", converted_094({{"bytes", "1536"}}));
+  builder.add_parameter("in_kibibytes", champsim::data::kibibytes{2});
+
+  CHECK(builder.get_parameter<champsim::data::bytes>("in_bytes").count() == 1536);
+  CHECK(builder.get_parameter<champsim::data::kibibytes>("in_bytes").count() == 2);
+  CHECK(builder.get_parameter<champsim::data::mebibytes>("in_bytes").count() == 0);
+  CHECK(builder.get_parameter<champsim::data::bytes>("in_kibibytes").count() == 2048);
+}
+
 TEST_CASE("A value given through a variable is read as the type the module asks for")
 {
   ModuleBuilder builder{"t094_variables", "none"};
