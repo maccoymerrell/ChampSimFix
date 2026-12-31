@@ -9,8 +9,8 @@ SCENARIO("Virtual memory keys address spaces by the origin's producer, not its c
 {
   GIVEN("A virtual memory")
   {
-    MEMORY_CONTROLLER dram{champsim::modules::ModuleBuilder{"t803_dram", "DEFAULT_MEMORY_CONTROLLER", champsim::defaults::default_memory_controller()}};
-    VirtualMemory uut{champsim::modules::ModuleBuilder{"t803_uut", "DEFAULT_VMEM", champsim::defaults::default_vmem()}
+    MEMORY_CONTROLLER dram{champsim::modules::ModuleBuilder{"t804_dram", "DEFAULT_MEMORY_CONTROLLER", champsim::defaults::default_memory_controller()}};
+    VirtualMemory uut{champsim::modules::ModuleBuilder{"t804_uut", "DEFAULT_VMEM", champsim::defaults::default_vmem()}
         .add_parameter("dram", static_cast<champsim::modules::memory_controller_module*>(&dram))
         .add_parameter("page_table_levels", static_cast<std::size_t>(5))};
 

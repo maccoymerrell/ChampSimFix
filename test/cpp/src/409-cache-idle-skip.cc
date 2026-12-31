@@ -10,11 +10,11 @@ namespace
 
 // A prefetcher that counts its per-cycle hook invocations: the contract is
 // once per cache cycle, whether or not the cache skipped its simulation.
-struct counting_pref_424 : champsim::modules::prefetcher {
-  inline static counting_pref_424* last_instance = nullptr;
+struct counting_pref_409 : champsim::modules::prefetcher {
+  inline static counting_pref_409* last_instance = nullptr;
   long cycle_calls = 0;
 
-  explicit counting_pref_424(champsim::modules::ModuleBuilder) { last_instance = this; }
+  explicit counting_pref_409(champsim::modules::ModuleBuilder) { last_instance = this; }
 
   void prefetcher_initialize() override {}
   uint32_t prefetcher_cache_operate(champsim::address, champsim::address, bool, bool, access_type, uint32_t metadata_in) override { return metadata_in; }
@@ -24,7 +24,7 @@ struct counting_pref_424 : champsim::modules::prefetcher {
   void prefetcher_branch_operate(champsim::address, uint8_t, champsim::address) override {}
 };
 
-static champsim::modules::prefetcher::register_module<counting_pref_424> pref_reg_424("T424_COUNTING_PREF");
+static champsim::modules::prefetcher::register_module<counting_pref_409> pref_reg_409("T409_COUNTING_PREF");
 
 struct skip_guard {
   bool saved = champsim::operable::skip_enabled();
@@ -44,14 +44,14 @@ SCENARIO("An idle cache skips its simulation but still ticks its prefetchers eve
 
     do_nothing_MRC mock_ll;
     to_rq_MRP mock_ul;
-    auto builder = champsim::modules::ModuleBuilder{"t424_cache", "DEFAULT_CACHE", champsim::defaults::default_l1d()}
+    auto builder = champsim::modules::ModuleBuilder{"t409_cache", "DEFAULT_CACHE", champsim::defaults::default_l1d()}
                        .add_parameter("mshr_size", static_cast<uint32_t>(8))
                        .add_parameter("upper_levels", std::vector<champsim::modules::channel_module*>{&mock_ul.queues})
                        .add_parameter("lower_level", static_cast<champsim::modules::channel_module*>(&mock_ll.queues));
     builder.clear_submodules("prefetcher");
-    builder.add_submodule("prefetcher", champsim::modules::ModuleBuilder{"t424_pref", "T424_COUNTING_PREF"});
+    builder.add_submodule("prefetcher", champsim::modules::ModuleBuilder{"t409_pref", "T409_COUNTING_PREF"});
     CACHE uut{builder};
-    auto* pref = counting_pref_424::last_instance;
+    auto* pref = counting_pref_409::last_instance;
     REQUIRE(pref != nullptr);
 
     uut.initialize();
@@ -92,7 +92,7 @@ int cycles_to_serve_after_idle(bool with_skip)
   constexpr auto hit_latency = 7;
   do_nothing_MRC mock_ll;
   to_rq_MRP mock_ul;
-  CACHE uut{champsim::modules::ModuleBuilder{"t424b_cache", "DEFAULT_CACHE", champsim::defaults::default_l1d()}
+  CACHE uut{champsim::modules::ModuleBuilder{"t409b_cache", "DEFAULT_CACHE", champsim::defaults::default_l1d()}
                 .add_parameter("mshr_size", static_cast<uint32_t>(8))
                 .add_parameter("upper_levels", std::vector<champsim::modules::channel_module*>{&mock_ul.queues})
                 .add_parameter("lower_level", static_cast<champsim::modules::channel_module*>(&mock_ll.queues))
