@@ -261,6 +261,10 @@ private:
       try {
         return std::optional<T>{std::any_cast<T>(a)};
       } catch (const std::bad_any_cast&) {
+        if (!champsim::numeric_any_fits<T>(a)) {
+          fmt::print("[MODULE] [{}] ERROR: the value given for parameter {} is negative, fractional or too large for it\n", module_name, name);
+          exit(-1);
+        }
         T result{};
         if (champsim::numeric_any_cast(a, result))
           return std::optional<T>{std::move(result)};

@@ -52,33 +52,61 @@ bool is_ref_array(const json& arr)
   return true;
 }
 
-// Forward-declare so add_param can recurse via $-variable resolution.
-void add_param(ModuleBuilder& builder, const std::string& key, const json& val, const std::string& mod_name,
-               const std::map<std::string, std::any>& modules_by_name, const std::map<std::string, std::string>& module_interfaces, const json& cli_args);
-
-// Resolve a $-variable by re-entering add_param with its CLI value, so all types work for variables too.
-void resolve_var(const std::string& val_str, const std::string& key, const std::string& mod_name, const std::map<std::string, std::any>& modules_by_name,
-                 const std::map<std::string, std::string>& module_interfaces, const json& cli_args, ModuleBuilder& builder)
+// The value of a $-variable: what the command line gave, else the root key of that name, else the
+// entry of that name in the root "globals". A root value may itself be a variable.
+json variable_value(const std::string& vn, const json& root, const json& cli_args, const std::string& where, int depth)
 {
-  std::string vn = var_name(val_str);
-  if (!cli_args.contains(vn)) {
-    fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used in '{1}' param '{2}') was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, mod_name,
-               key);
-    std::exit(-1);
+  if (cli_args.contains(vn)) {
+    return cli_args[vn];
   }
-  add_param(builder, key, cli_args[vn], mod_name, modules_by_name, module_interfaces, cli_args);
+  const auto is_value = [](const json& candidate) { return !candidate.is_structured() && !candidate.is_null(); };
+  const json* fallback = nullptr;
+  if (auto it = root.find(vn); it != root.end() && is_value(*it)) {
+    fallback = &*it;
+  } else if (auto globals = root.find("globals"); globals != root.end() && globals->is_object() && globals->contains(vn) && is_value((*globals)[vn])) {
+    fallback = &(*globals)[vn];
+  }
+  constexpr int max_depth = 16;
+  if (fallback != nullptr && depth < max_depth) {
+    if (fallback->is_string() && is_var(fallback->get<std::string>())) {
+      return variable_value(var_name(fallback->get<std::string>()), root, cli_args, where, depth + 1);
+    }
+    return *fallback;
+  }
+  if (fallback != nullptr) {
+    fmt::print("[ENVIRONMENT] ERROR: $-variable '{}' (used at {}) is defined in terms of itself\n", vn, where);
+  } else if (vn.size() > 5 && vn.compare(0, 5, "trace") == 0 && std::all_of(std::next(std::begin(vn), 5), std::end(vn), ::isdigit)) {
+    fmt::print("[ENVIRONMENT] ERROR: the configuration reads ${0} (used at {1}), but fewer than {2} traces were given on the command line\n", vn, where,
+               std::stoul(vn.substr(5)) + 1);
+  } else {
+    fmt::print("[ENVIRONMENT] ERROR: $-variable '{0}' (used at {1}) was not given: pass --{0} or define a root-level \"{0}\" key\n", vn, where);
+  }
+  std::exit(-1);
 }
 
-// Add one JSON parameter. Env handles only structural cases (null skip, $-var, @-ref);
+// Replace every "$name" string in the configuration with its value, wherever it appears.
+void substitute_variables(json& node, const json& root, const json& cli_args, const std::string& where)
+{
+  if (node.is_string() && is_var(node.get<std::string>())) {
+    node = variable_value(var_name(node.get<std::string>()), root, cli_args, where, 0);
+  } else if (node.is_object()) {
+    const auto name = node.contains("name") && node["name"].is_string() ? node["name"].get<std::string>() : std::string{};
+    for (auto& [key, val] : node.items()) {
+      substitute_variables(val, root, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+    }
+  } else if (node.is_array()) {
+    for (std::size_t i = 0; i < node.size(); ++i) {
+      substitute_variables(node[i], root, cli_args, fmt::format("{}[{}]", where, i));
+    }
+  }
+}
+
+// Add one JSON parameter. Env handles only structural cases (null skip, @-ref);
 // everything else flows through type_registry::try_convert, so new types are registry-only.
 void add_param(ModuleBuilder& builder, const std::string& key, const json& val, const std::string& mod_name,
-               const std::map<std::string, std::any>& modules_by_name, const std::map<std::string, std::string>& module_interfaces, const json& cli_args)
+               const std::map<std::string, std::any>& modules_by_name, const std::map<std::string, std::string>& module_interfaces)
 {
   if (val.is_null()) {
-    return;
-  }
-  if (val.is_string() && is_var(val.get<std::string>())) {
-    resolve_var(val.get<std::string>(), key, mod_name, modules_by_name, module_interfaces, cli_args, builder);
     return;
   }
   if (auto ref = val.is_string() ? try_parse_ref(val.get<std::string>()) : std::nullopt) {
@@ -136,9 +164,8 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
 }
 
 // Populate a ModuleBuilder from a JSON node (full type support + recursive children).
-// cli_args: CLI arguments for $-variable substitution.
 void populate_builder(const json& node, ModuleBuilder& builder, const std::map<std::string, std::any>& modules_by_name,
-                      const std::map<std::string, std::string>& module_interfaces, const json& cli_args, std::vector<ModuleBuilder::scope_frame_type> frames)
+                      const std::map<std::string, std::string>& module_interfaces, std::vector<ModuleBuilder::scope_frame_type> frames)
 {
   const std::string& name = builder.get_name();
 
@@ -147,7 +174,7 @@ void populate_builder(const json& node, ModuleBuilder& builder, const std::map<s
   if (auto it = node.find("globals"); it != node.end() && it->is_object()) {
     ModuleBuilder frame_builder{name + ".globals", "<scope>"};
     for (auto& [key, val] : it->items()) {
-      add_param(frame_builder, key, val, name, modules_by_name, module_interfaces, cli_args);
+      add_param(frame_builder, key, val, name, modules_by_name, module_interfaces);
     }
     frames.insert(std::begin(frames), std::make_shared<const std::map<std::string, std::any>>(frame_builder.get_parameters()));
   }
@@ -157,7 +184,7 @@ void populate_builder(const json& node, ModuleBuilder& builder, const std::map<s
   for (auto& [key, val] : node.items()) {
     if (key == "name" || key == "module" || key == "model" || key == "children" || key == "_comment" || key == "globals")
       continue;
-    add_param(builder, key, val, name, modules_by_name, module_interfaces, cli_args);
+    add_param(builder, key, val, name, modules_by_name, module_interfaces);
   }
 
   // Recursively handle nested children as submodules
@@ -172,7 +199,7 @@ void populate_builder(const json& node, ModuleBuilder& builder, const std::map<s
       std::string sub_model = sub["model"].get<std::string>();
 
       ModuleBuilder child_builder{sub_name, sub_model};
-      populate_builder(sub, child_builder, modules_by_name, module_interfaces, cli_args, frames);
+      populate_builder(sub, child_builder, modules_by_name, module_interfaces, frames);
       builder.add_submodule(sub_iface, std::move(child_builder));
     }
   }
@@ -187,6 +214,10 @@ champsim::environment::environment(ModuleBuilder builder)
   builder_params_[(builder.get_name().empty() ? "ENVIRONMENT" : builder.get_name())] = builder;
   json config = builder.get_parameter<json>("config_json");
   auto cli_args = builder.get_parameter<json>("cli_args", true, json::object());
+  {
+    const json as_written = config;
+    substitute_variables(config, as_written, cli_args, "the root");
+  }
 
   block_size_ = config.value("block_size", 64u);
   page_size_ = config.value("page_size", 4096u);
@@ -244,11 +275,11 @@ champsim::environment::environment(ModuleBuilder builder)
       if (reserved.count(key) != 0 || val.is_structured() || val.is_null()) {
         continue;
       }
-      add_param(root_scope, key, val, "<root>", modules_by_name_, module_interfaces_, cli_args);
+      add_param(root_scope, key, val, "<root>", modules_by_name_, module_interfaces_);
     }
     if (auto it = config.find("globals"); it != config.end() && it->is_object()) {
       for (auto& [key, val] : it->items()) {
-        add_param(root_scope, key, val, "<root>", modules_by_name_, module_interfaces_, cli_args);
+        add_param(root_scope, key, val, "<root>", modules_by_name_, module_interfaces_);
       }
     }
     for (const auto& [key, val] : root_scope.get_parameters()) {
@@ -284,7 +315,7 @@ champsim::environment::environment(ModuleBuilder builder)
 
     auto mod_builder = ModuleBuilder{name, model};
 
-    populate_builder(child, mod_builder, modules_by_name_, module_interfaces_, cli_args, {});
+    populate_builder(child, mod_builder, modules_by_name_, module_interfaces_, {});
 
     // Submodule builders self-enroll (enroll_nested_instance) so nested modules join the
     // views; top-level module registered below, preserving declaration order.

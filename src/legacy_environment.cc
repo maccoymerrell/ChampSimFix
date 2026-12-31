@@ -112,6 +112,14 @@ std::vector<access_type> parse_pref_activate(const json& j)
 }
 
 // Helper: parse replacement/prefetcher/branch/btb module name(s) from JSON into string vector
+// The name of a submodule built from a legacy module list. A list may repeat a model; every
+// instance needs its own name, so a repeat is numbered.
+std::string submodule_name(const std::string& owner, const std::string& model, std::map<std::string, int>& names_used)
+{
+  const auto repeat = names_used[model]++;
+  return repeat == 0 ? owner + "." + model : fmt::format("{}.{}.{}", owner, model, repeat + 1);
+}
+
 std::vector<std::string> parse_module_list(const json& j, const std::string& key, const std::string& default_val)
 {
   if (!j.contains(key))
@@ -736,8 +744,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       cache_builder.clear_submodules("prefetcher");
       auto pref_models = parse_module_list(cc.config, "prefetcher", "no");
       auto pref_params = parse_module_params(cc.config, "prefetcher");
+      std::map<std::string, int> names_used;
       for (auto& model_name : pref_models) {
-        auto sub = ModuleBuilder{cache_name + "." + model_name, model_name};
+        auto sub = ModuleBuilder{submodule_name(cache_name, model_name, names_used), model_name};
         if (auto it = pref_params.find(model_name); it != pref_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -749,8 +758,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       cache_builder.clear_submodules("replacement");
       auto repl_models = parse_module_list(cc.config, "replacement", "lru");
       auto repl_params = parse_module_params(cc.config, "replacement");
+      std::map<std::string, int> names_used;
       for (auto& model_name : repl_models) {
-        auto sub = ModuleBuilder{cache_name + "." + model_name, model_name};
+        auto sub = ModuleBuilder{submodule_name(cache_name, model_name, names_used), model_name};
         if (auto it = repl_params.find(model_name); it != repl_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -918,8 +928,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       core_builder.clear_submodules("branch_predictor");
       auto bp_models = parse_module_list(cc.config, "branch_predictor", "hashed_perceptron");
       auto bp_params = parse_module_params(cc.config, "branch_predictor");
+      std::map<std::string, int> names_used;
       for (auto& model : bp_models) {
-        auto sub = ModuleBuilder{cc.name + "." + model, model};
+        auto sub = ModuleBuilder{submodule_name(cc.name, model, names_used), model};
         if (auto it = bp_params.find(model); it != bp_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);
@@ -932,8 +943,9 @@ champsim::legacy_environment::legacy_environment(champsim::modules::ModuleBuilde
       core_builder.clear_submodules("btb");
       auto btb_models = parse_module_list(cc.config, "btb", "basic_btb");
       auto btb_params = parse_module_params(cc.config, "btb");
+      std::map<std::string, int> names_used;
       for (auto& model : btb_models) {
-        auto sub = ModuleBuilder{cc.name + "." + model, model};
+        auto sub = ModuleBuilder{submodule_name(cc.name, model, names_used), model};
         if (auto it = btb_params.find(model); it != btb_params.end()) {
           for (auto& [k, v] : it->second.get_parameters())
             sub.add_raw_parameter(k, v);

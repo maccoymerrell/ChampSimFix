@@ -164,11 +164,16 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
                                      "The number of instructions in the detailed phase. If not specified, run to the end of the trace.");
   deprec_sim_instr_option =
       app2.add_option("--simulation_instructions", simulation_instructions, "[deprecated] use --simulation-instructions instead")->excludes(sim_instr_option);
-  std::map<std::string, CLI::Option*> dynamic_cli_options;
-  for (auto& [vn, val] : dynamic_cli_vars)
-    dynamic_cli_options[vn] = app2.add_option("--" + vn, val, "Config variable: $" + vn);
   json_option =
       app2.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
+  std::map<std::string, CLI::Option*> dynamic_cli_options;
+  for (auto& [vn, val] : dynamic_cli_vars) {
+    if (app2.get_option_no_throw("--" + vn) != nullptr || vn == "help") {
+      fmt::print("ERROR: the configuration uses the variable ${0}, but --{0} is already an option of the simulator; rename the variable\n", vn);
+      return 1;
+    }
+    dynamic_cli_options[vn] = app2.add_option("--" + vn, val, "Config variable: $" + vn);
+  }
 
   // Legacy env requires exactly legacy_num_producers traces; explicit envs allow any (resolved via $traceN).
   auto* trace_option = app2.add_option("traces", trace_names, "The paths to the traces");
@@ -213,15 +218,10 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     config_json["hide_heartbeat"] = true;
   }
   // Populate dynamic $-variables collected from the config. A variable given on the command line is coerced
-  // to a number where the whole string is one; a variable not given falls back to the root config key of the
-  // same name. A variable with neither is left out, so the environment reports it as unresolved.
+  // to a number where the whole string is one; a variable not given is left out, so the environment falls
+  // back to the configuration's own value for it or reports it as unresolved.
   for (auto& [vn, val] : dynamic_cli_vars) {
     if (dynamic_cli_options.at(vn)->count() == 0) {
-      const auto root_value = config_json.is_object() ? config_json.find(vn) : config_json.end();
-      const bool is_literal = root_value != config_json.end() && !root_value->is_structured() && !root_value->is_null()
-                              && !(root_value->is_string() && !root_value->get<std::string>().empty() && root_value->get<std::string>().front() == '$');
-      if (is_literal)
-        cli_args[vn] = *root_value;
       continue;
     }
     std::size_t parsed = 0;

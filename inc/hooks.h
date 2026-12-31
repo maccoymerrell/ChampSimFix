@@ -18,6 +18,8 @@
 #define HOOKS_H
 
 #include <cstdint>
+#include <functional>
+#include <vector>
 
 #include "hook.h"
 #include "packet_consumer.h"
@@ -28,13 +30,13 @@
 namespace champsim::hooks
 {
 
-// A consumer advanced. The counts are cumulative and in the consumer's own unit; the consumer
+// A consumer advanced, or ran the first cycle of a phase. The counts are cumulative and in the consumer's own unit; the consumer
 // formats any human-readable line itself (packet_consumer::progress_message), so an observer of
 // this hook never needs to know what an instruction is.
 inline champsim::hook<void(const modules::packet_consumer&, uint64_t /*total_progress*/, uint64_t /*total_cycles*/)> progress{"progress"};
 
-// A phase controller began a phase on the modules it governs.
-inline champsim::hook<void(const champsim::phase_info&)> phase_begin{"phase_begin"};
+// A phase controller began a phase on the modules it governs. Carries the consumers among them.
+inline champsim::hook<void(const champsim::phase_info&, const std::vector<std::reference_wrapper<modules::packet_consumer>>&)> phase_begin{"phase_begin"};
 
 } // namespace champsim::hooks
 
