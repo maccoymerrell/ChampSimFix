@@ -506,6 +506,7 @@ void DRAM_CHANNEL::begin_phase(bool warmup)
       b_req.valid = false;
     }
     active_request = std::end(bank_request);
+    valid_bank_count = 0;
   }
 }
 
