@@ -107,7 +107,8 @@ private:
   {
     diff_type set_idx;
     if constexpr (champsim::is_specialization_v<std::invoke_result_t<SetProj, decltype(elem)>, champsim::address_slice>) {
-      set_idx = set_projection(elem).template to<decltype(set_idx)>();
+      // Reduced before it is narrowed: a slice as wide as an address (a kernel address) does not fit the signed index
+      set_idx = static_cast<diff_type>(set_projection(elem).template to<unsigned long long>() % static_cast<unsigned long long>(NUM_SET));
     } else {
       set_idx = static_cast<diff_type>(set_projection(elem));
     }
