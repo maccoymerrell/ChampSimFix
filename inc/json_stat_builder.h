@@ -29,7 +29,10 @@ namespace champsim
 class json_stat_builder
 {
 public:
-  /** Construct a builder that writes into an external JSON node, which must outlive the builder. */
+  /** Construct an empty builder backed by its own JSON object. */
+  json_stat_builder() : own_(nlohmann::json::object()), node_(&own_) {}
+
+  /** Construct a builder that writes into an external JSON node (used for groups). */
   explicit json_stat_builder(nlohmann::json& target) : node_(&target)
   {
     if (!node_->is_object())
@@ -73,7 +76,8 @@ public:
   bool empty() const { return node_->empty(); }
 
 private:
-  nlohmann::json* node_; // the borrowed node this builder writes into
+  nlohmann::json own_;   // backing storage when not borrowing
+  nlohmann::json* node_; // points to own_ or to an external node
 };
 
 } // namespace champsim

@@ -88,6 +88,9 @@ void O3_CPU::end_phase(champsim::stat_report& out)
   sim_stats.end_instrs = num_retired;
   sim_stats.end_cycles = current_time.time_since_epoch() / clock_period;
 
+  finish_phase_instr = num_retired;
+  finish_phase_time = current_time;
+
   format_stats(sim_stats, out);
 }
 
