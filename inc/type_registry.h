@@ -39,15 +39,15 @@ public:
   static void register_kind(kind k, converter_fn fn) { kind_registry_map()[k] = std::move(fn); }
 
   // Convert any JSON value to a typed std::any: single-key typed object -> its type-key
-  // converter, else dispatch on JSON kind. Returns true on success. A value its converter
-  // cannot read is a configuration error: it is reported, and the run stops.
-  static bool try_convert(const nlohmann::json& val, std::any& out)
+  // converter, else dispatch on JSON kind. Returns true on success. A converter that cannot
+  // read the value throws, and the exception is the caller's.
+  static bool convert(const nlohmann::json& val, std::any& out)
   {
     if (val.is_object() && val.size() == 1) {
       auto it = val.begin();
       auto reg_it = type_registry_map().find(it.key());
       if (reg_it != type_registry_map().end()) {
-        out = convert_or_exit(reg_it->second, it.value(), val);
+        out = reg_it->second(it.value());
         return true;
       }
     }
@@ -57,8 +57,21 @@ public:
     auto reg_it = kind_registry_map().find(*k);
     if (reg_it == kind_registry_map().end())
       return false;
-    out = convert_or_exit(reg_it->second, val, val);
+    out = reg_it->second(val);
     return true;
+  }
+
+  // As convert(), for a value from a configuration: one its converter cannot read is a
+  // configuration error, so it is reported and the run stops. `where` says what the value was
+  // given for (e.g. "'LLC' clock_period") and leads the message.
+  static bool try_convert(const nlohmann::json& val, std::any& out, const std::string& where = {})
+  {
+    try {
+      return convert(val, out);
+    } catch (const std::exception& e) {
+      fmt::print("[TYPE_REGISTRY] ERROR: {}{}cannot read the configuration value {}: {}\n", where, where.empty() ? "" : ": ", val.dump(), e.what());
+      std::exit(-1);
+    }
   }
 
   // Whether a JSON value is a whole number that is not negative, however it was written (64, 64.0, 6.4e1).
@@ -84,16 +97,6 @@ public:
   };
 
 private:
-  static std::any convert_or_exit(const converter_fn& convert, const nlohmann::json& value, const nlohmann::json& written)
-  {
-    try {
-      return convert(value);
-    } catch (const std::exception& e) {
-      fmt::print("[TYPE_REGISTRY] ERROR: cannot read the configuration value {}: {}\n", written.dump(), e.what());
-      std::exit(-1);
-    }
-  }
-
   static std::optional<kind> kind_of(const nlohmann::json& v)
   {
     if (v.is_null())

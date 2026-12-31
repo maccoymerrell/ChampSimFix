@@ -231,6 +231,8 @@ public:
   DRAM_CHANNEL(champsim::chrono::picoseconds dbus_period, champsim::chrono::picoseconds mc_period, std::size_t n_rp, std::size_t n_rcd, std::size_t n_cas,
                std::size_t n_ras, champsim::chrono::microseconds refresh_period, std::size_t refreshes_per_period, champsim::data::bytes width,
                std::size_t rq_size, std::size_t wq_size, DRAM_ADDRESS_MAPPING addr_mapping);
+  // active_request points into this channel's own bank_request; a copy's would point into the original's.
+  DRAM_CHANNEL(const DRAM_CHANNEL&) = delete;
 
   void check_write_collision();
   void check_read_collision();
@@ -276,7 +278,7 @@ class MEMORY_CONTROLLER : public champsim::modules::memory_controller_module
   champsim::chrono::picoseconds data_bus_period{};
 
 public:
-  std::vector<DRAM_CHANNEL> channels;
+  std::deque<DRAM_CHANNEL> channels;
 
   MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder);
 

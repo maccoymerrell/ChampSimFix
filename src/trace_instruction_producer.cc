@@ -11,7 +11,6 @@
  *     never signals end-of-stream and the phase runs to its length (default: true)
  */
 
-#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -42,8 +41,7 @@ struct trace_instruction_producer : public champsim::modules::instruction_produc
   {
     producer_group_ = builder.get_parameter<std::string>("producer_group", true, std::string{});
     if (std::error_code ec; !std::filesystem::exists(trace_path_, ec) || std::filesystem::is_directory(trace_path_, ec)) {
-      fmt::print("ERROR: trace producer {}: the trace file '{}' does not exist or is a directory\n", builder.get_name(), trace_path_);
-      std::exit(-1);
+      builder.bad_parameter("trace_file", fmt::format("names '{}', which does not exist or is a directory", trace_path_));
     }
   }
 

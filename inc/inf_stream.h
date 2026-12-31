@@ -23,6 +23,7 @@
 #include <iostream>
 #include <lzma.h>
 #include <memory>
+#include <string>
 #include <zlib.h>
 #include <fmt/core.h>
 
@@ -204,6 +205,8 @@ struct inf_istream {
     typename std::add_pointer<IStrm>::type src;
 
   public:
+    std::string source_name; // the file being inflated, for the message when it cannot be
+
     explicit inf_streambuf(IStrm* in) : src(in) {}
     explicit inf_streambuf(Tag /*tag*/, IStrm* in) : inf_streambuf(in) {}
 
@@ -230,7 +233,7 @@ struct inf_istream {
   [[nodiscard]] bool eof() const { return eof_; }
   [[nodiscard]] std::streamsize gcount() const { return gcount_; }
 
-  explicit inf_istream(std::string s) : underlying(std::make_unique<StreamType>(s)) {}
+  explicit inf_istream(std::string s) : underlying(std::make_unique<StreamType>(s)) { buffer->source_name = s; }
   explicit inf_istream(StreamType&& str) : underlying(std::make_unique<StreamType>(std::move(str))) {}
 };
 
@@ -272,7 +275,7 @@ auto inf_istream<T, S>::inf_streambuf<I>::underflow() -> int_type
     // Perform inflation
     auto result = T::inflate(strm);
     if (result == T::status_type::ERROR) {
-      fmt::print("ERROR: a trace file could not be decompressed: its contents are not in the format its name ends in\n");
+      fmt::print("ERROR: the trace file '{}' could not be decompressed: its contents are not in the format its name ends in\n", source_name);
       std::exit(-1);
     }
     assert(result == T::status_type::CAN_CONTINUE || result == T::status_type::END);

@@ -215,8 +215,7 @@ std::vector<phase_stats> main(modules::environment_module& env)
       std::sort(std::begin(operables), std::end(operables),
                 [](const champsim::operable& lhs, const champsim::operable& rhs) { return lhs.sort_order < rhs.sort_order; });
       std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-      std::fflush(stdout);
-      std::exit(-1); // abort fails to flush, which can truncate the deadlock printouts
+      exit(-1); // abort fails to flush which can truncate deadlock printouts, so use exit with -1 to indicate failure
     }
   }
 

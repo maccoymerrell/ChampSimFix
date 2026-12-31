@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
-#include <stdexcept>
 #include <fmt/chrono.h>
 #include <fmt/core.h>
 
@@ -40,7 +39,7 @@ PageTableWalker::PageTableWalker(champsim::modules::ModuleBuilder builder)
       vmem(builder.get_parameter<champsim::modules::vmem_module*>("vmem")), pt_levels_(vmem->get_pt_levels())
 {
   if (std::find(std::begin(upper_levels), std::end(upper_levels), lower_level) != std::end(upper_levels)) {
-    throw std::invalid_argument{"lower_level is also one of the walker's upper_levels"};
+    builder.bad_parameter("lower_level", "must not also be one of the walker's upper_levels");
   }
   log2_page_size_ = builder.get_parameter<unsigned>("log2_page_size");
   MSHR.set_capacity(MSHR_SIZE);

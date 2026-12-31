@@ -594,3 +594,47 @@ SCENARIO("Environment builder parameter snooping exposes config propagation") {
     REQUIRE(pscl[0][2] == 3);
   }
 }
+
+SCENARIO("The legacy environment scales its deadlock threshold by the spread of its frequencies") {
+  GIVEN("The default configuration, whose core runs at 4000 MHz and memory controller at 1600 MHz") {
+    auto* env = make_env(json::object());
+    THEN("The threshold is two times 500000") {
+      REQUIRE(env->get_deadlock_cycles() == 1000000);
+    }
+  }
+  GIVEN("A core and a memory controller at the same frequency") {
+    auto* env = make_env({{"ooo_cpu", json::array({{{"frequency", 1600}}})}, {"physical_memory", {{"data_rate", 3200}}}});
+    THEN("The threshold is 500000") {
+      REQUIRE(env->get_deadlock_cycles() == 500000);
+    }
+  }
+  GIVEN("Frequencies whose ratio is just short of two, though their clock periods are 250 ps and 500 ps") {
+    auto* env = make_env({{"ooo_cpu", json::array({{{"frequency", 3999}}})}, {"physical_memory", {{"data_rate", 4000}}}});
+    THEN("The threshold follows the frequencies") {
+      REQUIRE(env->get_deadlock_cycles() == 500000);
+    }
+  }
+  GIVEN("A fast core and a slow memory controller") {
+    auto* env = make_env({{"ooo_cpu", json::array({{{"frequency", 6000}}})}, {"physical_memory", {{"frequency", 1600}}}});
+    THEN("The threshold is 500000 for each whole multiple between them") {
+      REQUIRE(env->get_deadlock_cycles() == 3500000);
+    }
+  }
+  GIVEN("A last-level cache slower than everything else") {
+    auto* env = make_env({{"LLC", {{"frequency", 1000}}}});
+    THEN("It is the slowest clock") {
+      REQUIRE(env->get_deadlock_cycles() == 2000000);
+    }
+  }
+}
+
+SCENARIO("A legacy size may have spaces between its number and its unit") {
+  GIVEN("A config with page_size='8 kB' and block_size='128 B'") {
+    auto* env = make_env({{"page_size", "8 kB"}, {"block_size", "128 B"}});
+
+    THEN("The sizes are read as without the spaces") {
+      REQUIRE(env->get_page_size() == 8192);
+      REQUIRE(env->get_block_size() == 128);
+    }
+  }
+}

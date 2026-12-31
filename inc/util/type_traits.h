@@ -18,14 +18,14 @@
 #define UTIL_TYPE_TRAITS_H
 
 #include <any>
+#include <cmath>
 #include <cstdlib>
 #include <cxxabi.h>
+#include <limits>
 #include <memory>
 #include <string>
-#include <typeinfo>
-#include <cmath>
-#include <limits>
 #include <type_traits>
+#include <typeinfo>
 
 namespace champsim
 {

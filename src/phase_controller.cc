@@ -148,7 +148,7 @@ class default_phase_controller : public champsim::modules::phase_controller
   using consumer_health = champsim::modules::packet_consumer::consumer_health;
 
   // Configuration (from builder)
-  static constexpr int unset_deadlock_cycles = -1;
+  static constexpr int unset_deadlock_cycles = -1; // a configured value is at least 1
   int deadlock_cycles_ = unset_deadlock_cycles;
   champsim::modules::environment_module* environment_ = nullptr;
   uint64_t health_period_ = 10000000;
@@ -188,35 +188,37 @@ class default_phase_controller : public champsim::modules::phase_controller
   static std::vector<champsim::phase_info> parse_phases(champsim::modules::ModuleBuilder& builder)
   {
     std::vector<champsim::phase_info> phases;
-    auto malformed = [&builder](const std::string& problem) {
-      fmt::print("ERROR: phase controller {}: {}\n", builder.get_name(), problem);
-      std::exit(-1);
+    auto malformed = [&builder](const std::string& requirement) {
+      builder.bad_parameter("phases", requirement);
     };
     const bool has_lengths = builder.has_parameter("warmup_length") || builder.has_parameter("simulation_length");
     if (builder.has_parameter("phases")) {
       if (has_lengths) {
-        malformed("give either \"phases\" or warmup_length/simulation_length, not both");
+        malformed("must not be given together with warmup_length or simulation_length");
       }
       const auto listed = builder.get_parameter<nlohmann::json>("phases", true, nlohmann::json{});
       if (!listed.is_array()) {
-        malformed("\"phases\" must be a list of phases");
+        malformed("must be a list of phases");
       }
       for (const auto& p : listed) {
         if (!p.is_object()) {
-          malformed("each entry of \"phases\" must be an object");
+          malformed("must have an object for each phase");
         }
         for (const auto& [key, value] : p.items()) {
+          if (key == "_comment") {
+            continue;
+          }
           const bool is_flag = (key == "is_warmup" || key == "roi");
           if (key != "name" && key != "length" && !is_flag) {
-            malformed(fmt::format("a phase has no \"{}\" (its keys are name, length, is_warmup and roi)", key));
+            malformed(fmt::format("has a phase with the key \"{}\"; a phase's keys are name, length, is_warmup and roi", key));
           }
           if ((key == "name" && !value.is_string()) || (is_flag && !value.is_boolean())
               || (key == "length" && !champsim::type_registry::is_count(value))) {
-            malformed(fmt::format("a phase's \"{}\" must be a {}", key, key == "name" ? "string" : is_flag ? "boolean" : "whole number that is not negative"));
+            malformed(fmt::format("has a \"{}\" that is not a {}", key, key == "name" ? "string" : is_flag ? "boolean" : "whole number that is not negative"));
           }
         }
         if (!p.contains("length")) {
-          malformed("each phase needs a \"length\"");
+          malformed("must give each phase a \"length\"");
         }
         champsim::phase_info pi;
         pi.name = p.value("name", "Phase");
@@ -270,17 +272,17 @@ public:
     // Default to the environment's dynamic threshold; a config "deadlock_cycles" overrides. The environment
     // settles its threshold once every module is built, so the default is read when the first phase begins.
     environment_ = builder.get_parent<champsim::modules::environment_module>();
-    deadlock_cycles_ = builder.get_parameter<int>("deadlock_cycles", true, unset_deadlock_cycles);
+    deadlock_cycles_ = builder.get_parameter_at_least<int>("deadlock_cycles", 1, true, unset_deadlock_cycles);
     health_period_ = builder.get_parameter<uint64_t>("health_period", true, 10000000ULL);
     complete_all_on_eof_ = builder.get_parameter<std::string>("eof_policy", true, std::string{"complete_all"}) != "complete_consumer";
 
     if (phases_.empty()) {
-      fmt::print("ERROR: phase controller declares no phases (set \"phases\", or warmup_length/simulation_length)\n");
+      fmt::print("[MODULE] [{}] ERROR: the phase controller declares no phases (set \"phases\", or warmup_length/simulation_length)\n", builder.get_name());
       std::exit(-1);
     }
     // A phase ends when its consumers have made their progress, so a controller with none would never end one.
     if (governed_consumers().empty()) {
-      fmt::print("ERROR: phase controller {} governs no packet consumer, so its phases could never complete\n", builder.get_name());
+      fmt::print("[MODULE] [{}] ERROR: the phase controller governs no packet consumer, so its phases could never complete\n", builder.get_name());
       std::exit(-1);
     }
   }

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -45,7 +46,7 @@ std::pair<double, std::string> parse_number_and_suffix(const std::string& s)
   return {value, s.substr(pos)};
 }
 
-// Look up a suffix multiplier (empty suffix → 1); error-exit on an unknown suffix.
+// Look up a suffix multiplier (empty suffix → 1). An unknown suffix cannot be read.
 long long lookup_multiplier(const std::string& suffix, std::initializer_list<std::pair<const char*, long long>> table, const std::string& s)
 {
   if (suffix.empty())
@@ -53,61 +54,52 @@ long long lookup_multiplier(const std::string& suffix, std::initializer_list<std
   for (const auto& [suf, mult] : table)
     if (suffix == suf)
       return mult;
-  fmt::print("[TYPE_REGISTRY] ERROR: unknown suffix '{}' in '{}'\n", suffix, s);
-  std::exit(-1);
+  throw std::invalid_argument(fmt::format("unknown suffix '{}' in '{}'", suffix, s));
 }
+
+// Sizes and times are signed 64-bit counts. A typed value must stay below 2^62 of its base unit,
+// which leaves a factor of two between it and the largest count.
+constexpr int max_value_bits = 62;
+const double max_value = std::ldexp(1.0, max_value_bits);
 
 // ====== Individual type parsers ======
 
-// "frequency": "4G"  →  champsim::chrono::picoseconds (period)
 // The text of a typed value. A bare number is its own text, so {"bits": 6} reads as {"bits": "6"}.
 std::string text_of(const json& val) { return val.is_number() ? val.dump() : val.get<std::string>(); }
 
+// "frequency": "4G"  →  champsim::chrono::picoseconds (period)
 std::any parse_frequency(const json& val)
 {
   auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
   auto multiplier = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}, {"T", 1000000000000LL}}, s));
-  if (!(value > 0)) {
-    fmt::print("[TYPE_REGISTRY] ERROR: a frequency must be positive, got '{}'\n", s);
-    std::exit(-1);
-  }
-  auto ps = static_cast<int64_t>(std::round(1e12 / (value * multiplier)));
-  if (ps <= 0)
+  if (!(value > 0))
+    throw std::invalid_argument("a frequency must be positive");
+  const auto period = std::round(1e12 / (value * multiplier));
+  if (period < 1)
     throw std::invalid_argument("its period is shorter than a picosecond");
-  return champsim::chrono::picoseconds{ps};
+  if (period >= max_value)
+    throw std::invalid_argument(fmt::format("its period is 2^{} picoseconds or longer", max_value_bits));
+  return champsim::chrono::picoseconds{static_cast<int64_t>(period)};
 }
 
-// "time": "200n"  →  champsim::chrono::{pico,nano,micro,milli,}seconds
+// "time": "200n"  →  champsim::chrono::picoseconds
 std::any parse_time(const json& val)
 {
   auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
-  if (value < 0)
-    throw std::invalid_argument("a time cannot be negative");
-  auto int_val = static_cast<int64_t>(std::round(value));
-  // A whole number keeps its own unit. A fraction of a unit ("0.25n") is kept in picoseconds,
-  // scaled before it is rounded, so it is not rounded away.
-  const bool whole = (static_cast<double>(int_val) == value);
-  auto in_picoseconds = [value](double picoseconds_per_unit) {
-    return champsim::chrono::picoseconds{static_cast<int64_t>(std::round(value * picoseconds_per_unit))};
-  };
-  if (suffix.empty() || suffix == "p")
-    return champsim::chrono::picoseconds{int_val};
-  else if (suffix == "n")
-    return whole ? std::any{champsim::chrono::nanoseconds{int_val}} : std::any{in_picoseconds(1e3)};
-  else if (suffix == "u")
-    return whole ? std::any{champsim::chrono::microseconds{int_val}} : std::any{in_picoseconds(1e6)};
-  else if (suffix == "m")
-    return whole ? std::any{champsim::chrono::milliseconds{int_val}} : std::any{in_picoseconds(1e9)};
-  else if (suffix == "s")
-    return whole ? std::any{champsim::chrono::seconds{int_val}} : std::any{in_picoseconds(1e12)};
-  fmt::print("[TYPE_REGISTRY] ERROR: unknown time suffix '{}' in '{}'\n", suffix, s);
-  std::exit(-1);
+  auto picoseconds_per_unit = lookup_multiplier(suffix, {{"p", 1LL}, {"n", 1000LL}, {"u", 1000000LL}, {"m", 1000000000LL}, {"s", 1000000000000LL}}, s);
+  if (value < 0 || value * static_cast<double>(picoseconds_per_unit) >= max_value)
+    throw std::invalid_argument(fmt::format("a time cannot be negative or 2^{} picoseconds and above", max_value_bits));
+  // A whole number of the unit is scaled exactly. A fraction of a unit ("0.25n") is scaled before
+  // it is rounded, so it is not rounded away.
+  if (const auto whole = static_cast<int64_t>(value); static_cast<double>(whole) == value)
+    return champsim::chrono::picoseconds{whole * picoseconds_per_unit};
+  return champsim::chrono::picoseconds{static_cast<int64_t>(std::round(value * static_cast<double>(picoseconds_per_unit)))};
 }
 
-// A time written in one unit can be read in another when it is a whole number of that unit:
-// {"time": "1n"} is the same parameter value as {"time": "1000p"}.
+// A time held in one unit can be read in another when it is a whole number of that unit:
+// {"time": "1n"} can be read in nanoseconds or picoseconds, but not in microseconds.
 template <typename To, typename From>
 void register_duration_conversion()
 {
@@ -123,41 +115,17 @@ void register_duration_conversion()
 }
 
 template <typename... Units>
-struct duration_conversions {
-  duration_conversions()
-  {
-    auto from_each = [](auto to_tag) {
-      (register_from<typename decltype(to_tag)::type, Units>(), ...);
-    };
-    (from_each(tag<Units>{}), ...);
-  }
-
-private:
-  template <typename U>
-  struct tag {
-    using type = U;
+bool register_duration_conversions()
+{
+  auto into = [](auto to) {
+    (register_duration_conversion<decltype(to), Units>(), ...);
   };
-  template <typename To, typename From>
-  static void register_from()
-  {
-    if constexpr (!std::is_same_v<To, From>)
-      register_duration_conversion<To, From>();
-  }
-};
-const duration_conversions<champsim::chrono::picoseconds, champsim::chrono::nanoseconds, champsim::chrono::microseconds, champsim::chrono::milliseconds,
-                           champsim::chrono::seconds>
-    reg_duration_conversions;
-
-// A whole number can be read as a string, so a label (a producer group, say) may be a number.
-const bool reg_string_from_integer = [] {
-  champsim::modules::ModuleBuilder::any_converters()[std::type_index{typeid(std::string)}].push_back([](const std::any& stored) -> std::any {
-    long long number{};
-    if (stored.type() == typeid(bool) || stored.type() == typeid(float) || stored.type() == typeid(double) || !champsim::numeric_any_cast(stored, number))
-      return {};
-    return std::to_string(number);
-  });
+  (into(Units{}), ...);
   return true;
-}();
+}
+const bool reg_duration_conversions =
+    register_duration_conversions<champsim::chrono::picoseconds, champsim::chrono::nanoseconds, champsim::chrono::microseconds, champsim::chrono::milliseconds,
+                                  champsim::chrono::seconds>();
 
 // "bytes": "2Mi"  →  champsim::data::bytes (always stored as bytes base unit)
 std::any parse_bytes(const json& val)
@@ -174,8 +142,8 @@ std::any parse_bytes(const json& val)
                                  {"G", 1000000000LL},
                                  {"T", 1000000000000LL}},
                                 s);
-  if (value < 0 || value * static_cast<double>(mult) >= std::ldexp(1.0, 62))
-    throw std::invalid_argument("a size in bytes cannot be negative or 2^62 and above");
+  if (value < 0 || value * static_cast<double>(mult) >= max_value)
+    throw std::invalid_argument(fmt::format("a size in bytes cannot be negative or 2^{} and above", max_value_bits));
   // Scale, then round: "1.5Ki" is 1536 bytes.
   return champsim::data::bytes{static_cast<long long>(std::round(value * static_cast<double>(mult)))};
 }
@@ -186,16 +154,16 @@ std::any parse_bits(const json& val)
   auto s = text_of(val);
   auto [value, suffix] = parse_number_and_suffix(s);
   auto mult = static_cast<double>(lookup_multiplier(suffix, {{"K", 1000LL}, {"M", 1000000LL}, {"G", 1000000000LL}}, s));
-  if (value < 0 || value * mult >= std::ldexp(1.0, 62))
-    throw std::invalid_argument("a number of bits cannot be negative or 2^62 and above");
+  if (value < 0 || value * mult >= max_value)
+    throw std::invalid_argument(fmt::format("a number of bits cannot be negative or 2^{} and above", max_value_bits));
   return champsim::data::bits{static_cast<unsigned long long>(std::round(value * mult))};
 }
 
 // "bandwidth": 2  →  champsim::bandwidth::maximum_type
 std::any parse_bandwidth(const json& val)
 {
-  if (!champsim::type_registry::is_count(val))
-    throw std::invalid_argument("a bandwidth is a whole number that is not negative");
+  if (!champsim::type_registry::is_count(val) || val.get<uint64_t>() > static_cast<uint64_t>(std::numeric_limits<long long>::max()))
+    throw std::invalid_argument("a bandwidth is a whole number that is not negative and is less than 2^63");
   return champsim::bandwidth::maximum_type{val.get<long long>()};
 }
 

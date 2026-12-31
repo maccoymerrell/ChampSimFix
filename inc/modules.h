@@ -79,6 +79,16 @@ struct environment_module;
 struct ModuleBuilder {
 public:
   /**
+   * A parameter value that a configuration gave through a $-variable: the value, and the text it
+   * was given as. Such a value has no type of its own until a module reads it, so ``--label 7``
+   * can reach a module that reads a string as well as one that reads a number.
+   */
+  struct variable_value {
+    std::any value;
+    std::string text;
+  };
+
+  /**
    * One level of lexical scope: a frozen map of named values visible to a
    * module and everything constructed beneath it in the config tree.
    * Shared, immutable frames make builder copies cheap and lifetime-safe.
@@ -94,8 +104,9 @@ private:
   std::vector<scope_frame_type> scope_frames_;
   std::map<std::string, std::vector<ModuleBuilder>> submodules_; // keyed by interface type
   // The interfaces whose submodules have been asked for, shared by every copy of this builder so the
-  // environment that wrote the builder can see what the module built from a copy consumed.
-  std::shared_ptr<std::set<std::string>> requested_submodules_ = std::make_shared<std::set<std::string>>();
+  // environment that wrote the builder can see what the module built from a copy consumed. A builder
+  // has one from the moment it is given a submodule.
+  std::shared_ptr<std::set<std::string>> requested_submodules_;
   std::string module_name = "";
   std::string model = "";
   std::any parent = nullptr;
@@ -235,8 +246,7 @@ public:
       }
       // A module that can do without a connection reads it as optional.
       if (!optional && configured_null_.count(name) != 0) {
-        fmt::print("[MODULE] [{}] ERROR: parameter {} is a connection this module requires; it cannot be null\n", module_name, name);
-        exit(-1);
+        bad_parameter(name, "is a connection this module requires; it cannot be null");
       }
       return *found.value;
     }
@@ -253,16 +263,27 @@ public:
   }
 
   /**
-   * Retrieve a required parameter whose value must be at least ``lowest``.
+   * Stop the simulator because this module cannot use the value given for a parameter.
+   * The message names the module and the parameter; ``requirement`` completes the
+   * sentence "parameter <name> ...", e.g. ``"must be a power of two"``.
+   */
+  [[noreturn]] void bad_parameter(const std::string& name, const std::string& requirement) const
+  {
+    fmt::print("[MODULE] [{}] ERROR: parameter {} {}\n", module_name, name, requirement);
+    exit(-1);
+  }
+
+  /**
+   * Retrieve a parameter whose value must be at least ``lowest``.
    * The simulator exits with an error naming the parameter otherwise.
+   * ``optional`` and ``default_value`` are as for get_parameter; the default is not held to the bound.
    */
   template <typename T>
-  T get_parameter_at_least(std::string name, T lowest) const
+  T get_parameter_at_least(std::string name, T lowest, bool optional = false, T default_value = T{}) const
   {
-    auto value = get_parameter<T>(name);
-    if (value < lowest) {
-      fmt::print("[MODULE] [{}] ERROR: parameter {} must be at least {}\n", module_name, name, lowest);
-      exit(-1);
+    auto value = get_parameter<T>(name, optional, default_value);
+    if (value < lowest && lookup_parameter<T>(name).value.has_value()) {
+      bad_parameter(name, fmt::format("must be at least {}", lowest));
     }
     return value;
   }
@@ -278,13 +299,20 @@ private:
   template <typename T>
   lookup_result<T> lookup_parameter(const std::string& name) const
   {
-    auto try_cast = [&](const std::any& a) -> std::optional<T> {
+    auto try_cast = [&](const std::any& stored) -> std::optional<T> {
+      // A value given through a $-variable reads as its text where the module reads a string.
+      const auto* variable = std::any_cast<variable_value>(&stored);
+      if constexpr (std::is_same_v<T, std::string>) {
+        if (variable != nullptr)
+          return variable->text;
+      }
+      const std::any& a = (variable != nullptr) ? variable->value : stored;
       try {
         return std::optional<T>{std::any_cast<T>(a)};
       } catch (const std::bad_any_cast&) {
-        if (!champsim::numeric_any_fits<T>(a)) {
-          fmt::print("[MODULE] [{}] ERROR: the value given for parameter {} is negative, fractional or too large for it\n", module_name, name);
-          exit(-1);
+        if (long double given{}; !champsim::numeric_any_fits<T>(a) && champsim::numeric_any_cast(a, given)) {
+          bad_parameter(name, fmt::format("is given as {}, which is negative, fractional or too large for the {} the module reads", given,
+                                          champsim::readable_type_name(typeid(T))));
         }
         T result{};
         if (champsim::numeric_any_cast(a, result))
@@ -359,10 +387,10 @@ public:
   // Internal check: parent has been set to a typed pointer (not the default std::nullptr_t)
   bool has_parent() const { return parent.has_value() && parent.type() != typeid(std::nullptr_t); }
 
-  // Store a pre-built std::any directly (avoids double-wrapping when passing resolved references)
   // Note that a configuration wrote this parameter as a null connection ({"null": ...}).
   void mark_configured_null(const std::string& name) { configured_null_.insert(name); }
 
+  // Store a pre-built std::any directly (avoids double-wrapping when passing resolved references)
   ModuleBuilder& add_raw_parameter(std::string name, std::any value)
   {
     parameters[name] = std::move(value);
@@ -388,6 +416,8 @@ public:
   // Add a submodule builder under the given interface type.
   ModuleBuilder& add_submodule(const std::string& interface_type, ModuleBuilder sub_builder)
   {
+    if (requested_submodules_ == nullptr)
+      requested_submodules_ = std::make_shared<std::set<std::string>>();
     submodules_[interface_type].push_back(std::move(sub_builder));
     return *this;
   }
@@ -409,7 +439,8 @@ public:
   const std::vector<ModuleBuilder>& get_submodules(const std::string& interface_type, bool optional = false) const
   {
     static const std::vector<ModuleBuilder> empty;
-    requested_submodules_->insert(interface_type);
+    if (requested_submodules_ != nullptr)
+      requested_submodules_->insert(interface_type);
     auto it = submodules_.find(interface_type);
     if (it != submodules_.end() && !it->second.empty())
       return it->second;
@@ -464,8 +495,13 @@ public:
     return result;
   }
 
-  // Get the full submodule map (read-only).
-  const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const { return submodules_; }
+  // Get the full submodule map (read-only). This asks for the submodules of every interface.
+  const std::map<std::string, std::vector<ModuleBuilder>>& get_all_submodules() const
+  {
+    for (const auto& [iface, subs] : submodules_)
+      requested_submodules_->insert(iface);
+    return submodules_;
+  }
 
   ModuleBuilder() {}
   ModuleBuilder(std::string name_, std::string model_, ModuleBuilder defaults = ModuleBuilder{}) : module_name(name_), model(model_)
@@ -476,6 +512,7 @@ public:
       }
     }
     if (!defaults.submodules_.empty()) {
+      requested_submodules_ = std::make_shared<std::set<std::string>>();
       for (auto& [iface, subs] : defaults.submodules_) {
         submodules_[iface] = subs;
       }
@@ -731,7 +768,7 @@ public:
         ModuleBuilder::append_dump_log(line);
         fmt::print("{}", line);
         // Print submodule info keyed by interface type
-        for (const auto& [iface, subs] : builder.get_all_submodules()) {
+        for (const auto& [iface, subs] : builder.submodules_) { // listing them for the dump is not asking for them
           std::vector<std::string> names;
           for (const auto& sub : subs) {
             names.push_back(sub.get_name());
@@ -1417,6 +1454,10 @@ struct environment_module : public module_base<environment_module, environment_m
   // phase controller (governance sets disjoint and covering). An environment calls this once it has
   // constructed its phase controllers; it exits with a diagnostic on misconfiguration.
   void validate_phase_governance() const;
+
+  // The deadlock threshold of a system whose fastest and slowest clocks differ by the ratio
+  // larger / smaller (of two frequencies, or of two periods): 500000 cycles for each whole multiple.
+  static int deadlock_cycles_for(int64_t larger, int64_t smaller);
 
   virtual ~environment_module() = default;
 };

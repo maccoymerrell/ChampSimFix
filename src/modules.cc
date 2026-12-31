@@ -16,7 +16,10 @@
 
 #include "modules.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -103,6 +106,14 @@ bool champsim::modules::prefetcher::prefetch_line(uint64_t pf_addr, bool fill_th
 // LCOV_EXCL_STOP
 
 } // namespace champsim::modules
+
+int champsim::modules::environment_module::deadlock_cycles_for(int64_t larger, int64_t smaller)
+{
+  constexpr int64_t cycles_per_multiple = 500000;
+  constexpr int64_t most_cycles = std::numeric_limits<int>::max();
+  const auto ratio = std::clamp(larger / std::max(smaller, int64_t{1}), int64_t{1}, most_cycles / cycles_per_multiple + 1);
+  return static_cast<int>(std::min(ratio * cycles_per_multiple, most_cycles));
+}
 
 // Interface registrations: map interface name strings to module_base specializations.
 // The optional second argument is the interface's human-readable display name -- a general
