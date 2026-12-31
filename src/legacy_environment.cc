@@ -24,6 +24,7 @@
 #include "chrono.h"
 #include "defaults.hpp"
 #include "phase_controller.h"
+#include "type_registry.h"
 #include "util/bits.h"
 
 using json = nlohmann::json;
@@ -35,49 +36,42 @@ namespace
 // Helper: convert frequency in MHz to clock period in picoseconds
 int64_t freq_to_period(double freq_mhz) { return static_cast<int64_t>(1000000.0 / freq_mhz); }
 
-// Helper: the whole of a string as an integer, times a unit. Spaces may follow the integer ("2 MB").
-// Throws if the string is not an integer or the product overflows.
-int64_t scaled_integer(const std::string& text, int64_t unit)
-{
-  std::size_t parsed = 0;
-  auto number = std::stoll(text, &parsed);
-  parsed = std::min(text.find_first_not_of(' ', parsed), text.size());
-  if (parsed != text.size() || number > std::numeric_limits<int64_t>::max() / unit || number < std::numeric_limits<int64_t>::min() / unit)
-    throw std::out_of_range{text};
-  return number * unit;
-}
-
 // Helper: parse a size value that may be an integer or a string with suffix (e.g. "2MB", "4kB", "64B")
 int64_t parse_size_value(const json& val)
 {
-  if (val.is_number())
-    return val.get<int64_t>();
-  if (!val.is_string())
+  if (!val.is_number() && !val.is_string())
     return 0;
-  auto s = val.get<std::string>();
+  auto s = val.is_string() ? val.get<std::string>() : val.dump();
   // Ordered longest-suffix-first to avoid prefix ambiguity (e.g. "kB" before "k")
-  static const std::pair<std::string, int64_t> suffixes[] = {{"TiB", int64_t{1} << 40},
-                                                             {"TB", int64_t{1} << 40},
-                                                             {"GiB", int64_t{1} << 30},
-                                                             {"GB", int64_t{1} << 30},
-                                                             {"MiB", int64_t{1} << 20},
-                                                             {"MB", int64_t{1} << 20},
-                                                             {"kiB", int64_t{1} << 10},
-                                                             {"kB", int64_t{1} << 10},
-                                                             {"T", int64_t{1} << 40},
-                                                             {"G", int64_t{1} << 30},
-                                                             {"M", int64_t{1} << 20},
-                                                             {"k", int64_t{1} << 10},
-                                                             {"B", 1}};
-  try {
-    for (auto& [suffix, mult] : suffixes) {
-      if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
-        return scaled_integer(s.substr(0, s.size() - suffix.size()), mult);
-      }
+  // Every unit here is a power of two, and is paired with the type registry's name for it
+  static const std::pair<std::string, std::string> suffixes[] = {{"TiB", "Ti"},
+                                                                 {"TB", "Ti"},
+                                                                 {"GiB", "Gi"},
+                                                                 {"GB", "Gi"},
+                                                                 {"MiB", "Mi"},
+                                                                 {"MB", "Mi"},
+                                                                 {"kiB", "Ki"},
+                                                                 {"kB", "Ki"},
+                                                                 {"T", "Ti"},
+                                                                 {"G", "Gi"},
+                                                                 {"M", "Mi"},
+                                                                 {"k", "Ki"},
+                                                                 {"B", ""}};
+  for (auto& [suffix, unit] : suffixes) {
+    if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
+      s.erase(s.size() - suffix.size());
+      s.erase(s.find_last_not_of(' ') + 1); // "2 MB"
+      s += unit;
+      break;
     }
-    return scaled_integer(s, 1);
-  } catch (const std::logic_error&) {
-    fmt::print("[LEGACY_ENVIRONMENT] ERROR: the size \"{}\" is not a number followed by an optional unit\n", s);
+  }
+  // The number is read as the type registry reads {"bytes": ...}, so it may have a fraction ("1.5MB")
+  try {
+    std::any size;
+    champsim::type_registry::convert({{"bytes", s}}, size);
+    return std::any_cast<champsim::data::bytes>(size).count();
+  } catch (const std::exception& e) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: cannot read the size {}: {}\n", val.dump(), e.what());
     std::exit(-1);
   }
 }

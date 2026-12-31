@@ -638,3 +638,14 @@ SCENARIO("A legacy size may have spaces between its number and its unit") {
     }
   }
 }
+
+SCENARIO("A legacy size may have a fraction") {
+  GIVEN("A config with page_size='0.5MB' and block_size='0.125kB'") {
+    auto* env = make_env({{"page_size", "0.5MB"}, {"block_size", "0.125kB"}});
+
+    THEN("The sizes are the fraction of the unit") {
+      REQUIRE(env->get_page_size() == 524288);
+      REQUIRE(env->get_block_size() == 128);
+    }
+  }
+}
