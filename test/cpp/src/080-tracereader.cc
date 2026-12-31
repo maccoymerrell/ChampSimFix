@@ -62,3 +62,8 @@ TEST_CASE("A tracereader can read the byte representation of an input_instr")
   REQUIRE_THAT(inst1.destination_memory, Catch::Matchers::IsEmpty());
   REQUIRE_THAT(inst1.source_memory, Catch::Matchers::IsEmpty());
 }
+
+TEST_CASE("A trace whose name is shorter than a compression suffix is opened as an uncompressed trace")
+{
+  REQUIRE_NOTHROW(get_tracereader("a", {}, false, false));
+}

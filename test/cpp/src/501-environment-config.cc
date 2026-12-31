@@ -642,3 +642,27 @@ SCENARIO("A legacy size may have a fraction") {
     }
   }
 }
+
+SCENARIO("A legacy module list that repeats a model gives every instance its own name") {
+  GIVEN("An L1D with the same prefetcher twice") {
+    auto* env = make_env({{"L1D", {{"prefetcher", json::array({"next_line", "next_line"})}}}});
+    auto l1d = env->get_builder_params("cpu0_L1D");
+
+    THEN("The repeat is numbered") {
+      auto& prefetchers = l1d.get_submodules("prefetcher");
+      REQUIRE(prefetchers.size() == 2);
+      REQUIRE(prefetchers[0].get_name() == "cpu0_L1D.next_line");
+      REQUIRE(prefetchers[1].get_name() == "cpu0_L1D.next_line.2");
+    }
+  }
+}
+
+SCENARIO("A legacy frequency's clock period keeps its fraction of a picosecond") {
+  GIVEN("A core at 3000 MHz") {
+    auto* env = make_env({{"ooo_cpu", json::array({{{"frequency", 3000}}})}});
+
+    THEN("Its clock period is a third of a nanosecond") {
+      REQUIRE(env->get_builder_params("cpu0").get_parameter<champsim::chrono::picoseconds>("clock_period").to<double>() == 333.333);
+    }
+  }
+}
