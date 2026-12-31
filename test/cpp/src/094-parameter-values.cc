@@ -256,30 +256,6 @@ TEST_CASE("A time can be read in any unit it is a whole number of")
   CHECK(builder.get_parameter<champsim::chrono::picoseconds>("stored_in_nanoseconds").count() == 3000);
 }
 
-TEST_CASE("get_parameter_at_least returns a value that meets its bound")
-{
-  ModuleBuilder builder{"t094_bounds", "none"};
-  builder.add_parameter("sets", int64_t{64});
-  builder.add_parameter("width", champsim::data::bytes{8});
-
-  CHECK(builder.get_parameter_at_least<uint32_t>("sets", 1) == 64);
-  CHECK(builder.get_parameter_at_least<uint32_t>("sets", 64) == 64);
-  CHECK(builder.get_parameter_at_least<champsim::data::bytes>("width", champsim::data::bytes{1}) == champsim::data::bytes{8});
-
-  SECTION("an optional parameter that is absent takes its default, which is not held to the bound")
-  {
-    CHECK(builder.get_parameter_at_least<int>("absent", 1, true, -1) == -1);
-    CHECK(builder.get_parameter_at_least<uint64_t>("absent", 1, true, uint64_t{10}) == 10);
-  }
-
-  SECTION("an optional parameter that is present is read, from an enclosing scope too")
-  {
-    CHECK(builder.get_parameter_at_least<int>("sets", 1, true, -1) == 64);
-    ModuleBuilder::globals().add_parameter("t094_global_threshold", 5);
-    CHECK(builder.get_parameter_at_least<int>("t094_global_threshold", 1, true, -1) == 5);
-  }
-}
-
 TEST_CASE("A value given through a variable is read as the type the module asks for")
 {
   ModuleBuilder builder{"t094_variables", "none"};

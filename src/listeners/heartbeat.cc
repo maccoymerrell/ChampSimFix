@@ -36,8 +36,10 @@ heartbeat::heartbeat(champsim::modules::ModuleBuilder builder)
 {
   // "frequency" is this listener's own knob; the root "heartbeat_frequency" is the system-wide
   // default it falls through to.
-  period_ = builder.get_parameter_at_least<uint64_t>("frequency", 1, true,
-                                                     builder.get_parameter_at_least<uint64_t>("heartbeat_frequency", 1, true, uint64_t{10000000}));
+  period_ = builder.get_parameter<uint64_t>("frequency", true, builder.get_parameter<uint64_t>("heartbeat_frequency", true, uint64_t{10000000}));
+  if (period_ < 1) {
+    builder.bad_parameter("frequency", "must be at least 1");
+  }
 
   progress_sub_ = champsim::hooks::progress.subscribe([this](const champsim::modules::packet_consumer& consumer, const uint64_t& total_progress,
                                                              const uint64_t& total_cycles) { on_progress(consumer, total_progress, total_cycles); });

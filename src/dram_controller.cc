@@ -34,11 +34,11 @@
 
 namespace
 {
-// How many channel widths make up a block. A channel cannot be wider than a block.
+// How many channel widths make up a block. A channel is at least a byte wide and cannot be wider than a block.
 auto widths_per_block(const champsim::modules::ModuleBuilder& builder, unsigned block_size, champsim::data::bytes channel_width)
 {
-  if (channel_width.count() > block_size) {
-    builder.bad_parameter("channel_width", "must not be larger than block_size");
+  if (channel_width.count() < 1 || channel_width.count() > block_size) {
+    builder.bad_parameter("channel_width", "must be at least one byte and not larger than block_size");
   }
   return block_size / channel_width.count();
 }
@@ -47,7 +47,7 @@ auto widths_per_block(const champsim::modules::ModuleBuilder& builder, unsigned 
 MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
     : champsim::modules::memory_controller_module(builder.get_parameter<champsim::chrono::picoseconds>("mc_period")),
       queues(std::move(builder.get_parameter<std::vector<channel_type*>>("ul_channels"))),
-      channel_width(builder.get_parameter_at_least<champsim::data::bytes>("channel_width", champsim::data::bytes{1})),
+      channel_width(builder.get_parameter<champsim::data::bytes>("channel_width")),
       block_size_(builder.get_parameter<unsigned>("block_size", true, 64u)),
       address_mapping(channel_width, widths_per_block(builder, block_size_, channel_width), builder.get_parameter<std::size_t>("channels"),
                       builder.get_parameter<std::size_t>("bankgroups"), builder.get_parameter<std::size_t>("banks"),
@@ -62,13 +62,18 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
   if (address_mapping.address_slicer.bit_size() > max_size_bits) {
     builder.bad_parameter("channels", fmt::format("together with ranks, bankgroups, banks, rows and columns addresses more than 2^{} bytes", max_size_bits));
   }
+  for (const auto* at_least_one : {"refreshes_per_period", "rq_size", "wq_size"}) {
+    if (builder.get_parameter<std::size_t>(at_least_one) < 1) {
+      builder.bad_parameter(at_least_one, "must be at least 1");
+    }
+  }
   auto num_channels = address_mapping.channels();
   for (std::size_t i{0}; i < num_channels; ++i) {
     channels.emplace_back(
         data_bus_period, builder.get_parameter<champsim::chrono::picoseconds>("mc_period"), builder.get_parameter<std::size_t>("n_rp"),
         builder.get_parameter<std::size_t>("n_rcd"), builder.get_parameter<std::size_t>("n_cas"), builder.get_parameter<std::size_t>("n_ras"),
-        builder.get_parameter<champsim::chrono::microseconds>("refresh_period"), builder.get_parameter_at_least<std::size_t>("refreshes_per_period", 1),
-        channel_width, builder.get_parameter_at_least<std::size_t>("rq_size", 1), builder.get_parameter_at_least<std::size_t>("wq_size", 1), address_mapping);
+        builder.get_parameter<champsim::chrono::microseconds>("refresh_period"), builder.get_parameter<std::size_t>("refreshes_per_period"),
+        channel_width, builder.get_parameter<std::size_t>("rq_size"), builder.get_parameter<std::size_t>("wq_size"), address_mapping);
     if (channels.back().tREF <= champsim::chrono::clock::duration::zero()) {
       builder.bad_parameter("refresh_period", "must be at least one microsecond for each of the refreshes_per_period");
     }
