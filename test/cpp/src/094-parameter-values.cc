@@ -40,7 +40,7 @@ std::any converted_094(const json& written)
 // A time as a module reading picoseconds gets it, whatever unit it is held in
 long long picoseconds_094(const json& written)
 {
-  return ModuleBuilder{"t094_time", "none"}.add_raw_parameter("time", converted_094(written)).get_parameter<champsim::chrono::picoseconds>("time").count();
+  return ModuleBuilder{"t094_time", "none"}.add_raw_parameter("time", converted_094(written)).get_parameter<champsim::chrono::picoseconds>("time").to<long>();
 }
 } // namespace
 
@@ -120,14 +120,14 @@ TEST_CASE("A typed time is read into picoseconds from any unit")
     CHECK(picoseconds_094({{"time", "2s"}}) == 2'000'000'000'000);
   }
 
-  SECTION("a fraction of each unit is scaled before it is rounded")
+  SECTION("a fraction of each unit is kept")
   {
     CHECK(picoseconds_094({{"time", "0.25n"}}) == 250);
     CHECK(picoseconds_094({{"time", "1.5u"}}) == 1'500'000);
     CHECK(picoseconds_094({{"time", "0.5m"}}) == 500'000'000);
     CHECK(picoseconds_094({{"time", "0.001s"}}) == 1'000'000'000);
-    CHECK(picoseconds_094({{"time", "0.4p"}}) == 0);
-    CHECK(picoseconds_094({{"time", "0.0004n"}}) == 0);
+    CHECK(typed_094<champsim::chrono::picoseconds>({{"time", "0.4p"}}).to<double>() == 0.4);
+    CHECK(typed_094<champsim::chrono::nanoseconds>({{"time", "0.0004n"}}).to<double>() == 0.0004);
   }
 
   SECTION("a bare number is a number of picoseconds")
@@ -136,13 +136,13 @@ TEST_CASE("A typed time is read into picoseconds from any unit")
     CHECK(picoseconds_094({{"time", 0}}) == 0);
   }
 
-  SECTION("a large whole number is scaled exactly") { CHECK(picoseconds_094({{"time", "123456789012345n"}}) == 123'456'789'012'345'000); }
+  SECTION("a large whole number is scaled exactly") { CHECK(picoseconds_094({{"time", "123456789012n"}}) == 123'456'789'012'000); }
 
   SECTION("a time that cannot be read is rejected")
   {
     CHECK_THROWS_WITH(converted_094({{"time", "-1n"}}), ContainsSubstring("negative"));
-    CHECK_THROWS_WITH(converted_094({{"time", "1e30s"}}), ContainsSubstring("2^62"));
-    CHECK_THROWS_WITH(converted_094({{"time", "5000000s"}}), ContainsSubstring("2^62"));
+    CHECK_THROWS_WITH(converted_094({{"time", "1e30s"}}), ContainsSubstring("seconds and above"));
+    CHECK_THROWS_WITH(converted_094({{"time", "500s"}}), ContainsSubstring("seconds and above"));
     CHECK_THROWS_WITH(converted_094({{"time", "5x"}}), ContainsSubstring("unknown suffix 'x'"));
     CHECK_THROWS_WITH(converted_094({{"time", "soon"}}), ContainsSubstring("does not start with a number"));
     CHECK_THROWS_WITH(converted_094({{"time", "nan"}}), ContainsSubstring("not a finite number"));
@@ -158,12 +158,13 @@ TEST_CASE("A typed frequency is read as its period")
   CHECK(picoseconds_094({{"frequency", "1600M"}}) == 625);
   CHECK(picoseconds_094({{"frequency", "1K"}}) == 1'000'000'000);
   CHECK(picoseconds_094({{"frequency", "1T"}}) == 1);
+  CHECK(typed_094<champsim::chrono::picoseconds>({{"frequency", "3G"}}).to<double>() == 333.3333);
   CHECK(picoseconds_094({{"frequency", 1}}) == 1'000'000'000'000);
 
   CHECK_THROWS_WITH(converted_094({{"frequency", "0"}}), ContainsSubstring("must be positive"));
   CHECK_THROWS_WITH(converted_094({{"frequency", "-4G"}}), ContainsSubstring("must be positive"));
-  CHECK_THROWS_WITH(converted_094({{"frequency", "10T"}}), ContainsSubstring("shorter than a picosecond"));
-  CHECK_THROWS_WITH(converted_094({{"frequency", "1e-10"}}), ContainsSubstring("picoseconds or longer"));
+  CHECK_THROWS_WITH(converted_094({{"frequency", "100000T"}}), ContainsSubstring("shorter than the finest unit of time"));
+  CHECK_THROWS_WITH(converted_094({{"frequency", "1e-10"}}), ContainsSubstring("seconds or longer"));
   CHECK_THROWS_WITH(converted_094({{"frequency", "4Q"}}), ContainsSubstring("unknown suffix 'Q'"));
 }
 
@@ -171,16 +172,16 @@ TEST_CASE("A typed size is read into bytes or bits")
 {
   SECTION("bytes, with binary and decimal units, scaled before rounding")
   {
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "64"}}).count() == 64);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", 64}}).count() == 64);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "2Mi"}}).count() == 2 * 1024 * 1024);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1.5Ki"}}).count() == 1536);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "0.5Gi"}}).count() == 512 * 1024 * 1024);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1Ti"}}).count() == 1099511627776LL);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "3K"}}).count() == 3000);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1.5M"}}).count() == 1'500'000);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "2G"}}).count() == 2'000'000'000);
-    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1T"}}).count() == 1'000'000'000'000);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "64"}}).to<long long>() == 64);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", 64}}).to<long long>() == 64);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "2Mi"}}).to<long long>() == 2 * 1024 * 1024);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1.5Ki"}}).to<long long>() == 1536);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "0.5Gi"}}).to<long long>() == 512 * 1024 * 1024);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1Ti"}}).to<long long>() == 1099511627776LL);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "3K"}}).to<long long>() == 3000);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1.5M"}}).to<long long>() == 1'500'000);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "2G"}}).to<long long>() == 2'000'000'000);
+    CHECK(typed_094<champsim::data::bytes>({{"bytes", "1T"}}).to<long long>() == 1'000'000'000'000);
   }
 
   SECTION("bits")
@@ -241,7 +242,7 @@ TEST_CASE("The other typed values are read, and reject what they cannot hold")
   }
 }
 
-TEST_CASE("A time can be read in any unit, rounded to the nearest whole of it")
+TEST_CASE("A time can be read in any unit without loss")
 {
   ModuleBuilder builder{"t094_times", "none"};
   builder.add_raw_parameter("one_nanosecond", converted_094({{"time", "1n"}}));
@@ -252,29 +253,32 @@ TEST_CASE("A time can be read in any unit, rounded to the nearest whole of it")
   builder.add_parameter("stored_in_nanoseconds", champsim::chrono::nanoseconds{3});
 
   CHECK(builder.get_parameter<champsim::chrono::picoseconds>("one_nanosecond") == builder.get_parameter<champsim::chrono::picoseconds>("thousand_picoseconds"));
-  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("one_nanosecond").count() == 1);
-  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("thousand_picoseconds").count() == 1);
-  CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_milliseconds").count() == 64000);
-  CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_microseconds").count() == 64000);
-  CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_seconds").count() == 64000);
-  CHECK(builder.get_parameter<champsim::chrono::picoseconds>("stored_in_nanoseconds").count() == 3000);
+  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("one_nanosecond").to<int>() == 1);
+  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("thousand_picoseconds").to<int>() == 1);
+  CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_milliseconds").to<int>() == 64000);
+  CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_microseconds").to<int>() == 64000);
+  CHECK(builder.get_parameter<champsim::chrono::microseconds>("refresh_in_seconds").to<int>() == 64000);
+  CHECK(builder.get_parameter<champsim::chrono::picoseconds>("stored_in_nanoseconds").to<int>() == 3000);
 
   builder.add_raw_parameter("fraction_of_a_nanosecond", converted_094({{"time", "200.5n"}}));
-  CHECK(builder.get_parameter<champsim::chrono::picoseconds>("fraction_of_a_nanosecond").count() == 200500);
-  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("fraction_of_a_nanosecond").count() == 201);
-  CHECK(builder.get_parameter<champsim::chrono::microseconds>("fraction_of_a_nanosecond").count() == 0);
+  CHECK(std::any_cast<champsim::chrono::nanoseconds>(converted_094({{"time", "200.5n"}})).to<double>() == 200.5);
+  CHECK(builder.get_parameter<champsim::chrono::picoseconds>("fraction_of_a_nanosecond").to<int>() == 200500);
+  CHECK(builder.get_parameter<champsim::chrono::nanoseconds>("fraction_of_a_nanosecond").to<int>() == 200);
+  CHECK(builder.get_parameter<champsim::chrono::microseconds>("fraction_of_a_nanosecond").to<double>() == 0.2005);
+  CHECK(builder.get_parameter<champsim::chrono::microseconds>("fraction_of_a_nanosecond") == champsim::chrono::picoseconds{200500});
 }
 
-TEST_CASE("A size can be read in any unit, rounded to the nearest whole of it")
+TEST_CASE("A size can be read in any unit without loss")
 {
   ModuleBuilder builder{"t094_sizes", "none"};
   builder.add_raw_parameter("in_bytes", converted_094({{"bytes", "1536"}}));
   builder.add_parameter("in_kibibytes", champsim::data::kibibytes{2});
 
-  CHECK(builder.get_parameter<champsim::data::bytes>("in_bytes").count() == 1536);
-  CHECK(builder.get_parameter<champsim::data::kibibytes>("in_bytes").count() == 2);
-  CHECK(builder.get_parameter<champsim::data::mebibytes>("in_bytes").count() == 0);
-  CHECK(builder.get_parameter<champsim::data::bytes>("in_kibibytes").count() == 2048);
+  CHECK(builder.get_parameter<champsim::data::bytes>("in_bytes").to<int>() == 1536);
+  CHECK(builder.get_parameter<champsim::data::kibibytes>("in_bytes").to<int>() == 1);
+  CHECK(builder.get_parameter<champsim::data::kibibytes>("in_bytes").to<double>() == 1.5);
+  CHECK(builder.get_parameter<champsim::data::mebibytes>("in_bytes") == champsim::data::bytes{1536});
+  CHECK(builder.get_parameter<champsim::data::bytes>("in_kibibytes").to<int>() == 2048);
 }
 
 TEST_CASE("A value given through a variable is read as the type the module asks for")

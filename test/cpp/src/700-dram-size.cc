@@ -38,7 +38,7 @@ SCENARIO("A dram controller reports its size accurately")
     WHEN("The memory controller is queried for size")
     {
       champsim::data::bytes actual_size = uut.size();
-      THEN("The memory controller reports the correct size") { REQUIRE(actual_size.count() == expected_size.count()); }
+      THEN("The memory controller reports the correct size") { REQUIRE(actual_size == expected_size); }
     }
   }
   GIVEN("A DRAM configuration of 16GB")
@@ -55,7 +55,7 @@ SCENARIO("A dram controller reports its size accurately")
     const std::size_t DRAM_COLUMNS = 1024;
     const std::size_t DRAM_ROWS = 65536;
     const std::size_t DRAM_CHANNEL_WIDTH = 8;
-    const champsim::data::gibibytes expected_size{1ul << 34ul};
+    const champsim::data::bytes expected_size{1ul << 34ul};
 
     MEMORY_CONTROLLER uut{champsim::modules::ModuleBuilder{"t700_uut_1", "DRAM", champsim::defaults::default_memory_controller()}
                               .add_parameter("mc_period", clock_period)
@@ -73,7 +73,7 @@ SCENARIO("A dram controller reports its size accurately")
     WHEN("The memory controller is queried for size")
     {
       champsim::data::bytes actual_size = uut.size();
-      THEN("The memory controller reports the correct size") { REQUIRE(actual_size.count() == expected_size.count()); }
+      THEN("The memory controller reports the correct size") { REQUIRE(actual_size == expected_size); }
     }
   }
   GIVEN("A DRAM configuration of 32GB")
@@ -90,7 +90,7 @@ SCENARIO("A dram controller reports its size accurately")
     const std::size_t DRAM_COLUMNS = 1024;
     const std::size_t DRAM_ROWS = 65536;
     const std::size_t DRAM_CHANNEL_WIDTH = 8;
-    const champsim::data::gibibytes expected_size{1ul << 35ul};
+    const champsim::data::bytes expected_size{1ul << 35ul};
 
     MEMORY_CONTROLLER uut{champsim::modules::ModuleBuilder{"t700_uut_2", "DRAM", champsim::defaults::default_memory_controller()}
                               .add_parameter("mc_period", clock_period)
@@ -108,7 +108,7 @@ SCENARIO("A dram controller reports its size accurately")
     WHEN("The memory controller is asked for the size of memory")
     {
       champsim::data::bytes actual_size = uut.size();
-      THEN("The memory controller reports the correct size") { REQUIRE(actual_size.count() == expected_size.count()); }
+      THEN("The memory controller reports the correct size") { REQUIRE(actual_size == expected_size); }
     }
   }
 }

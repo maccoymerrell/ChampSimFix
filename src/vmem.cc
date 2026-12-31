@@ -30,10 +30,10 @@ namespace
 // Where a page-table page sits within a page. A page-table page cannot be the larger of the two.
 champsim::dynamic_extent pte_page_extent(const champsim::modules::ModuleBuilder& builder, unsigned log2_page_size, champsim::data::bytes pte_page_size)
 {
-  if (champsim::lg2(pte_page_size.count()) > log2_page_size) {
+  if (champsim::lg2(pte_page_size.to<long long>()) > log2_page_size) {
     builder.bad_parameter("page_table_page_size", "must not be larger than page_size");
   }
-  return champsim::dynamic_extent{champsim::data::bits{log2_page_size}, champsim::data::bits{champsim::lg2(pte_page_size.count())}};
+  return champsim::dynamic_extent{champsim::data::bits{log2_page_size}, champsim::data::bits{champsim::lg2(pte_page_size.to<long long>())}};
 }
 } // namespace
 
@@ -46,19 +46,19 @@ VirtualMemory::VirtualMemory(champsim::modules::ModuleBuilder builder)
       next_pte_page(pte_page_extent(builder, log2_page_size_, pte_page_size), 0)
 {
   assert(pte_page_size > 1_kiB);
-  assert(champsim::is_power_of_2(pte_page_size.count()));
+  assert(champsim::is_power_of_2(pte_page_size.to<long long>()));
   if (const auto address_bits = champsim::to_underlying(champsim::address::bits);
-      pt_levels > address_bits || log2_page_size_ + champsim::lg2(pte_page_size.count()) * pt_levels > address_bits) {
+      pt_levels > address_bits || log2_page_size_ + champsim::lg2(pte_page_size.to<long long>()) * pt_levels > address_bits) {
     builder.bad_parameter("page_table_levels", "tables of page_table_page_size above a page need more bits than an address has");
   }
 
   champsim::page_number last_vpage{
-      champsim::lowest_address_for_size(champsim::data::bytes{page_size_ + champsim::ipow(pte_page_size.count(), static_cast<unsigned>(pt_levels))})};
+      champsim::lowest_address_for_size(champsim::data::bytes{page_size_ + champsim::ipow(pte_page_size.to<long long>(), static_cast<unsigned>(pt_levels))})};
   champsim::data::bits required_bits{log2_page_size_ + champsim::lg2(last_vpage.to<uint64_t>())};
   if (required_bits > champsim::address::bits) {
     fmt::print("[VMEM] WARNING: virtual memory configuration would require {} bits of addressing.\n", required_bits); // LCOV_EXCL_LINE
   }
-  if (required_bits > champsim::data::bits{champsim::lg2(dram->size().count())}) {
+  if (required_bits > champsim::data::bits{champsim::lg2(dram->size().to<long long>())}) {
     fmt::print("[VMEM] WARNING: physical memory size is smaller than virtual memory size.\n"); // LCOV_EXCL_LINE
   }
   populate_pages();
@@ -68,7 +68,7 @@ VirtualMemory::VirtualMemory(champsim::modules::ModuleBuilder builder)
 void VirtualMemory::populate_pages()
 {
   assert(dram->size() > 1_MiB);
-  ppage_free_list.resize(((dram->size() - 1_MiB) / page_size_).count());
+  ppage_free_list.resize(((dram->size() - 1_MiB) / page_size_).to<std::size_t>());
   assert(ppage_free_list.size() != 0);
   champsim::page_number base_address =
       champsim::page_number{champsim::lowest_address_for_size(std::max<champsim::data::mebibytes>(champsim::data::bytes{page_size_}, 1_MiB))};
@@ -86,8 +86,8 @@ void VirtualMemory::shuffle_pages()
 
 champsim::dynamic_extent VirtualMemory::extent(std::size_t level) const
 {
-  const champsim::data::bits lower{log2_page_size_ + champsim::lg2(pte_page_size.count()) * (level - 1)};
-  const auto size = static_cast<std::size_t>(champsim::lg2(pte_page_size.count()));
+  const champsim::data::bits lower{log2_page_size_ + champsim::lg2(pte_page_size.to<long long>()) * (level - 1)};
+  const auto size = static_cast<std::size_t>(champsim::lg2(pte_page_size.to<long long>()));
   return champsim::dynamic_extent{lower, size};
 }
 
@@ -152,7 +152,7 @@ std::pair<champsim::address, champsim::chrono::clock::duration> VirtualMemory::g
   auto offset = get_offset(vaddr, level);
   champsim::address paddr{
       champsim::splice(ppage->second, champsim::address_slice{champsim::dynamic_extent{champsim::data::bits{champsim::lg2(pte_entry::byte_multiple)},
-                                                                                       static_cast<std::size_t>(champsim::lg2(pte_page_size.count()))},
+                                                                                       static_cast<std::size_t>(champsim::lg2(pte_page_size.to<long long>()))},
                                                               offset})};
   if constexpr (champsim::debug_print) {
     fmt::print("[VMEM] {} paddr: {} vaddr: {} pt_page_offset: {} translation_level: {} fault: {}\n", __func__, paddr, vaddr, offset, level, fault);

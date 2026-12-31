@@ -25,7 +25,7 @@ champsim::operable::operable(champsim::chrono::picoseconds clock_period_) : cloc
 {
   if (clock_period <= champsim::chrono::picoseconds::zero()) {
     // Whatever builds a module reports this under the module's name.
-    throw std::invalid_argument{fmt::format("a clock period must be positive, got {} ps", clock_period.count())};
+    throw std::invalid_argument{fmt::format("a clock period must be positive, got {} ps", clock_period.to<double>())};
   }
 }
 

@@ -144,7 +144,7 @@ SCENARIO("The memory controller refreshes each bank at the proper rate")
         uint64_t max_latency = *std::max_element(std::begin(packet_latencies), std::end(packet_latencies));
         uint64_t min_latency = *std::min_element(std::begin(packet_latencies), std::end(packet_latencies));
         champsim::data::gibibytes density = champsim::data::bytes(DRAM_BANKS * DRAM_BANKGROUPS * DRAM_COLUMNS * DRAM_ROWS);
-        uint64_t expected_refresh_latency = (uint64_t)std::sqrt((double)density.count() * 8.00) * (std::size_t{52});
+        uint64_t expected_refresh_latency = (uint64_t)std::sqrt(density.to<double>() * 8.00) * (std::size_t{52});
         uint64_t apparent_refresh_latency = max_latency - min_latency;
         uint64_t variance = 15; // necessary, because of packet mergers and fr-fcfs scheduling
 

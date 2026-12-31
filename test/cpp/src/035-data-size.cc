@@ -6,27 +6,27 @@
 TEST_CASE("A data size is default-constructible, with default value zero")
 {
   champsim::data::bytes test{};
-  REQUIRE(test.count() == 0);
+  REQUIRE(test.to<long long>() == 0);
 }
 
 TEST_CASE("A data size is constructible with a value")
 {
   champsim::data::bytes test{2};
-  REQUIRE(test.count() == 2);
+  REQUIRE(test.to<long long>() == 2);
 }
 
 TEST_CASE("A data size is copy-constructible")
 {
   champsim::data::bytes seed{2016};
   champsim::data::bytes test{seed};
-  REQUIRE(seed.count() == test.count());
+  REQUIRE(seed.to<long long>() == test.to<long long>());
 }
 
 TEST_CASE("A data size is move-constructible")
 {
   champsim::data::bytes seed{2016};
   champsim::data::bytes test{std::move(seed)};
-  REQUIRE(test.count() == 2016);
+  REQUIRE(test.to<long long>() == 2016);
 }
 
 TEST_CASE("A data size is copy-assignable")
@@ -34,7 +34,7 @@ TEST_CASE("A data size is copy-assignable")
   champsim::data::bytes seed{2016};
   champsim::data::bytes test{};
   test = seed;
-  REQUIRE(seed.count() == test.count());
+  REQUIRE(seed.to<long long>() == test.to<long long>());
 }
 
 TEST_CASE("A data size is move-assignable")
@@ -42,14 +42,14 @@ TEST_CASE("A data size is move-assignable")
   champsim::data::bytes seed{2016};
   champsim::data::bytes test{};
   test = std::move(seed);
-  REQUIRE(test.count() == 2016);
+  REQUIRE(test.to<long long>() == 2016);
 }
 
 TEST_CASE("A data size is converting constructible")
 {
   champsim::data::kibibytes seed{2};
   champsim::data::bytes test{seed};
-  REQUIRE(seed.count() * 1024 == test.count());
+  REQUIRE(seed.to<long long>() * 1024 == test.to<long long>());
 }
 
 TEST_CASE("Data size literals work")
