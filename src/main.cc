@@ -15,10 +15,12 @@
  */
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <new>
 #include <numeric>
 #include <set>
 #include <string>
@@ -45,23 +47,30 @@ std::vector<phase_stats> main(modules::environment_module& env);
 }
 
 // Collect all $varname references from a JSON document (recursive).
-static void collect_config_vars(const nlohmann::json& node, std::set<std::string>& out_vars)
+static void collect_config_vars(const nlohmann::json& node, std::set<std::string>& out_vars, int depth = 0)
 {
+  constexpr int max_depth = 256;
+  if (depth > max_depth) {
+    fmt::print("ERROR: the configuration is nested more than {} levels deep\n", max_depth);
+    std::exit(1);
+  }
   if (node.is_string()) {
     const auto& s = node.get<std::string>();
     if (!s.empty() && s.front() == '$')
       out_vars.insert(s.substr(1));
   } else if (node.is_object()) {
     for (auto& [k, v] : node.items())
-      collect_config_vars(v, out_vars);
+      if (k != "_comment" && k != "_description")
+        collect_config_vars(v, out_vars, depth + 1);
   } else if (node.is_array()) {
     for (auto& elem : node)
-      collect_config_vars(elem, out_vars);
+      collect_config_vars(elem, out_vars, depth + 1);
   }
 }
 
 int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 {
+
   CLI::App app{"A microarchitecture simulator for research and education"};
 
   std::string config_file_path;
@@ -149,6 +158,11 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     fmt::print("ERROR: the configuration declares \"children\", which only the explicit format reads; add \"environment\": \"ENVIRONMENT\"\n");
     return 1;
   }
+  if (const auto num_cores = config_json.find("num_cores");
+      num_cores != config_json.end() && !num_cores->is_boolean() && (!num_cores->is_number() || (is_legacy_env && num_cores->get<double>() < 1))) {
+    fmt::print("ERROR: the configuration's \"num_cores\" must be a positive whole number\n");
+    return 1;
+  }
   // CLI expects one trace per packet producer. The legacy env spawns one producer per core,
   // so its producer count == num_cores; explicit envs declare producers in the config and accept any count.
   std::size_t legacy_num_producers = config_json.value("num_cores", 1u);
@@ -206,6 +220,11 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 
   CLI11_PARSE(app2, argc, argv);
 
+  if (warmup_instructions < 0 || simulation_instructions < 0) {
+    fmt::print("ERROR: the numbers of warmup and simulation instructions cannot be negative\n");
+    return 1;
+  }
+
   const bool warmup_given = (warmup_instr_option->count() > 0) || (deprec_warmup_instr_option->count() > 0);
   const bool simulation_given = (sim_instr_option->count() > 0) || (deprec_sim_instr_option->count() > 0);
 
@@ -262,6 +281,10 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       }
     } catch (const std::exception&) {
     }
+    if (val == "true" || val == "false") {
+      cli_args[vn] = (val == "true");
+      continue;
+    }
     cli_args[vn] = val;
   }
   for (std::size_t i = 0; i < trace_names.size(); ++i) {
@@ -279,6 +302,13 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
 
   if (knob_dump)
     fmt::print("=== End Module Builder Dump ===\n");
+
+  // A module that cannot get its memory says so as it is built. From here on, running out of memory
+  // is reported wherever it happens, including where an exception could not be.
+  std::set_new_handler([] {
+    fmt::print("ERROR: the configuration asks for more memory than is available\n");
+    std::exit(1);
+  });
 
   fmt::print("\n*** ChampSim Multicore Out-of-Order Simulator ***\n");
   // Each phase controller reports its own plan; main does not need the phase list.

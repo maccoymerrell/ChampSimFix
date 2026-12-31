@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <fmt/core.h>
 
 #include "instruction_producer.h"
@@ -40,8 +41,8 @@ struct trace_instruction_producer : public champsim::modules::instruction_produc
         repeat_(builder.get_parameter<bool>("repeat", true, true))
   {
     producer_group_ = builder.get_parameter<std::string>("producer_group", true, std::string{});
-    if (!std::filesystem::is_regular_file(trace_path_)) {
-      fmt::print("ERROR: trace producer {}: the trace file '{}' does not exist or is not a file\n", builder.get_name(), trace_path_);
+    if (std::error_code ec; !std::filesystem::exists(trace_path_, ec) || std::filesystem::is_directory(trace_path_, ec)) {
+      fmt::print("ERROR: trace producer {}: the trace file '{}' does not exist or is a directory\n", builder.get_name(), trace_path_);
       std::exit(-1);
     }
   }

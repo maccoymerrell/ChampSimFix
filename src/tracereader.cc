@@ -38,7 +38,7 @@ champsim::tracereader get_tracereader_for_type(std::string fname, champsim::orig
     return champsim::tracereader{R<T, champsim::inf_istream<champsim::decomp_tags::lzma_tag_t<>>>(origin, fname)};
   }
 
-  if (bool is_bzip2_compressed = (fname.substr(std::size(fname) - 3) == "bz2"); is_bzip2_compressed) {
+  if (bool is_bzip2_compressed = (std::size(fname) >= 3 && fname.substr(std::size(fname) - 3) == "bz2"); is_bzip2_compressed) {
     return champsim::tracereader{R<T, champsim::inf_istream<champsim::decomp_tags::bzip2_tag_t>>(origin, fname)};
   }
 

@@ -237,12 +237,10 @@ Parameters::
 A configuration that refers to ``$simulation_instructions`` takes its simulation length from
 ``-i``, so running it without ``-i`` is an error.
 
-``health_period`` defaults to 10000000. ``deadlock_cycles`` defaults to an estimate the
-environment makes from the configured latencies: three times the sum of every time parameter
-divided by the shortest one, and at least 500. For the controller the
-legacy format builds, ``deadlock_cycles`` is 500000 times the ratio, rounded down, of the
-fastest clock frequency to the slowest among the cores, caches, page-table walkers and memory
-controller: 1000000 for the default configuration.
+``health_period`` defaults to 10000000. ``deadlock_cycles`` defaults to 500000 times the
+ratio, rounded down, of the fastest clock frequency to the slowest among the cores, caches,
+page-table walkers and memory controller, in either format: 1000000 for the default
+configuration.
 
 By default a trace producer replays (``repeat: true``): it reopens the trace at the end and
 never signals end-of-stream, so it feeds instructions until the consumer reaches the phase

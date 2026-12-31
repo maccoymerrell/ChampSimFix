@@ -342,7 +342,7 @@ public:
         upper_levels(builder.get_parameter<std::vector<champsim::modules::channel_module*>>("upper_levels")),
         lower_level(builder.get_parameter<champsim::modules::channel_module*>("lower_level")),
         lower_translate(builder.get_parameter<champsim::modules::channel_module*>("lower_translate", true)), NAME(builder.get_name()),
-        NUM_SET(builder.get_parameter<uint32_t>("num_sets")), NUM_WAY(builder.get_parameter<uint32_t>("num_ways")),
+        NUM_SET(builder.get_parameter_at_least<uint32_t>("num_sets", 1)), NUM_WAY(builder.get_parameter_at_least<uint32_t>("num_ways", 1)),
         MSHR_SIZE(builder.get_parameter<uint32_t>("mshr_size")), PQ_SIZE(builder.get_parameter<std::size_t>("pq_size")),
         HIT_LATENCY(builder.get_parameter<uint64_t>("hit_latency") * builder.get_parameter<champsim::chrono::picoseconds>("clock_period")),
         FILL_LATENCY(builder.get_parameter<uint64_t>("fill_latency") * builder.get_parameter<champsim::chrono::picoseconds>("clock_period")),
@@ -353,6 +353,9 @@ public:
         virtual_prefetch(builder.get_parameter<bool>("virtual_prefetch")),
         pref_activate_mask(builder.get_parameter<std::vector<access_type>>("pref_activate_mask"))
   {
+    if (OFFSET_BITS > champsim::address::bits) {
+      throw std::invalid_argument{"offset_bits is larger than the width of an address"};
+    }
     // Hoisted invariants for the per-cycle path
     tag_check_window_limit_ = champsim::to_underlying(MAX_TAG) * static_cast<long>(HIT_LATENCY / clock_period);
     set_index_shift_ = static_cast<unsigned>(champsim::to_underlying(OFFSET_BITS));

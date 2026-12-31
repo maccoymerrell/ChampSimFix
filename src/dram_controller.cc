@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cfenv>
 #include <cmath>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <fmt/core.h>
@@ -35,7 +36,8 @@
 MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
     : champsim::modules::memory_controller_module(builder.get_parameter<champsim::chrono::picoseconds>("mc_period")),
       queues(std::move(builder.get_parameter<std::vector<channel_type*>>("ul_channels"))),
-      channel_width(builder.get_parameter<champsim::data::bytes>("channel_width")), block_size_(builder.get_parameter<unsigned>("block_size", true, 64u)),
+      channel_width(builder.get_parameter_at_least<champsim::data::bytes>("channel_width", champsim::data::bytes{1})),
+      block_size_(builder.get_parameter<unsigned>("block_size", true, 64u)),
       address_mapping(channel_width, block_size_ / channel_width.count(), builder.get_parameter<std::size_t>("channels"),
                       builder.get_parameter<std::size_t>("bankgroups"), builder.get_parameter<std::size_t>("banks"),
                       builder.get_parameter<std::size_t>("columns"), builder.get_parameter<std::size_t>("ranks"), builder.get_parameter<std::size_t>("rows")),
@@ -45,14 +47,19 @@ MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
     fmt::print("[MODULE] [{}] ERROR: the data bus period must be positive\n", builder.get_name());
     std::exit(-1);
   }
+  constexpr std::size_t max_size_bits = 62;
+  if (address_mapping.address_slicer.bit_size() > max_size_bits) {
+    throw std::invalid_argument{"channels, ranks, bankgroups, banks, rows and columns together address more than 2^62 bytes"};
+  }
   auto num_channels = address_mapping.channels();
   // A channel keeps an iterator into its own bank requests, so it must not be relocated once built.
   channels.reserve(num_channels);
   for (std::size_t i{0}; i < num_channels; ++i) {
-    channels.emplace_back(data_bus_period, builder.get_parameter<champsim::chrono::picoseconds>("mc_period"), builder.get_parameter<std::size_t>("n_rp"),
-                          builder.get_parameter<std::size_t>("n_rcd"), builder.get_parameter<std::size_t>("n_cas"), builder.get_parameter<std::size_t>("n_ras"),
-                          builder.get_parameter<champsim::chrono::microseconds>("refresh_period"), builder.get_parameter<std::size_t>("refreshes_per_period"),
-                          channel_width, builder.get_parameter<std::size_t>("rq_size"), builder.get_parameter<std::size_t>("wq_size"), address_mapping);
+    channels.emplace_back(
+        data_bus_period, builder.get_parameter<champsim::chrono::picoseconds>("mc_period"), builder.get_parameter<std::size_t>("n_rp"),
+        builder.get_parameter<std::size_t>("n_rcd"), builder.get_parameter<std::size_t>("n_cas"), builder.get_parameter<std::size_t>("n_ras"),
+        builder.get_parameter<champsim::chrono::microseconds>("refresh_period"), builder.get_parameter_at_least<std::size_t>("refreshes_per_period", 1),
+        channel_width, builder.get_parameter_at_least<std::size_t>("rq_size", 1), builder.get_parameter_at_least<std::size_t>("wq_size", 1), address_mapping);
   }
 }
 
@@ -70,6 +77,9 @@ DRAM_CHANNEL::DRAM_CHANNEL(champsim::chrono::picoseconds dbus_period, champsim::
           std::chrono::duration_cast<champsim::chrono::clock::duration>((dbus_period * std::max(address_mapping.prefetch_size / 3, std::size_t{1})))),
       data_bus_period(dbus_period)
 {
+  if (tREF <= champsim::chrono::clock::duration::zero()) {
+    throw std::invalid_argument{"refresh_period must be at least one microsecond for each of the refreshes_per_period"};
+  }
   request_array_type br(address_mapping.ranks() * address_mapping.banks() * address_mapping.bankgroups());
   bank_request = br;
   active_request = std::end(bank_request);
@@ -98,6 +108,9 @@ DRAM_ADDRESS_MAPPING::DRAM_ADDRESS_MAPPING(champsim::data::bytes channel_width_,
 auto DRAM_ADDRESS_MAPPING::make_slicer(champsim::data::bytes channel_width, std::size_t pref_size, std::size_t channels, std::size_t bankgroups,
                                        std::size_t banks, std::size_t columns, std::size_t ranks, std::size_t rows) -> slicer_type
 {
+  if (pref_size == 0) {
+    throw std::invalid_argument{"channel_width must not be larger than block_size"};
+  }
   std::array<std::size_t, slicer_type::size()> params{};
   params.at(SLICER_ROW_IDX) = rows;
   params.at(SLICER_COLUMN_IDX) = columns / pref_size;
@@ -511,11 +524,20 @@ void DRAM_CHANNEL::begin_phase(bool warmup)
 {
   if (warmup) {
     // Warmup answers every queued request at once, so nothing is left for a bank or the data bus to finish.
+    // A request still queued when warmup ends has to be scheduled afresh.
     for (auto& b_req : bank_request) {
       b_req.valid = false;
     }
     active_request = std::end(bank_request);
     valid_bank_count = 0;
+    for (auto* queue : {&RQ, &WQ}) {
+      for (auto& entry : *queue) {
+        if (entry.has_value() && entry->scheduled) {
+          entry->scheduled = false;
+          entry->ready_time = current_time;
+        }
+      }
+    }
   }
 }
 

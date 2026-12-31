@@ -96,7 +96,9 @@ void substitute_variables(json& node, const json& root, const json& cli_args, co
   } else if (node.is_object()) {
     const auto name = node.contains("name") && node["name"].is_string() ? node["name"].get<std::string>() : std::string{};
     for (auto& [key, val] : node.items()) {
-      substitute_variables(val, root, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+      if (key != "_comment" && key != "_description") {
+        substitute_variables(val, root, cli_args, name.empty() ? where + "/" + key : fmt::format("'{}' {}", name, key));
+      }
     }
   } else if (node.is_array()) {
     for (std::size_t i = 0; i < node.size(); ++i) {
@@ -145,9 +147,9 @@ void check_module_declarations(const json& children, const std::string& where, s
 // The root keys the environment reads itself.
 void check_root(const json& config)
 {
-  const auto is_count = [](const json& value) { return value.is_number_integer() && (value.is_number_unsigned() || value.get<int64_t>() >= 0); };
-  const auto is_power_of_two = [is_count](const json& value) {
-    return is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
+  const auto is_count = champsim::type_registry::is_count;
+  const auto is_power_of_two = [](const json& value) {
+    return champsim::type_registry::is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
   };
   const std::string where{"the root"};
   if (!config.contains("children")) {
@@ -397,26 +399,20 @@ champsim::environment::environment(ModuleBuilder builder)
     module_order_.emplace_back(name, iface);
   }
 
-  // Compute deadlock threshold purely from parameter types.
-  // Every champsim::chrono::picoseconds parameter is a time value; the minimum
-  // is the time quantum and the sum of all latencies is the worst-case total.
-  // sum/min gives worst-case cycles, floored at 500.
+  // Deadlock threshold, as the legacy environment sets it: 500000 cycles of the slowest clock for
+  // each cycle of the fastest.
   {
     using ps_rep = champsim::chrono::picoseconds::rep;
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();
-    ps_rep sum_ps = 0;
-    for (auto& [name, bp] : builder_params_) {
-      for (auto& [key, val] : bp.get_parameters()) {
-        if (auto* p = std::any_cast<champsim::chrono::picoseconds>(&val)) {
-          if (p->count() > 0) {
-            min_ps = std::min(min_ps, p->count());
-            sum_ps += p->count();
-          }
-        }
-      }
+    ps_rep max_ps = 0;
+    for (const champsim::operable& op : typed_view<champsim::operable>("operable")) {
+      min_ps = std::min(min_ps, op.clock_period.count());
+      max_ps = std::max(max_ps, op.clock_period.count());
     }
-    if (min_ps < std::numeric_limits<ps_rep>::max() && min_ps > 0)
-      deadlock_cycles_ = static_cast<int>(std::max((sum_ps / min_ps) * 3, ps_rep{500}));
+    if (max_ps > 0) {
+      const auto ratio = std::max(ps_rep{1}, max_ps / min_ps);
+      deadlock_cycles_ = static_cast<int>(std::min(ratio * 500000, ps_rep{std::numeric_limits<int>::max()}));
+    }
   }
 
   validate_phase_governance();

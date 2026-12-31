@@ -35,6 +35,7 @@
 #include "module_lifecycle.h"
 #include "modules.h"
 #include "stat_report.h"
+#include "type_registry.h"
 
 // Defined (in the global namespace) in champsim.cc; the wall-clock stamp appended to completion reports.
 std::chrono::seconds elapsed_time();
@@ -210,7 +211,7 @@ class default_phase_controller : public champsim::modules::phase_controller
             malformed(fmt::format("a phase has no \"{}\" (its keys are name, length, is_warmup and roi)", key));
           }
           if ((key == "name" && !value.is_string()) || (is_flag && !value.is_boolean())
-              || (key == "length" && (!value.is_number_integer() || (!value.is_number_unsigned() && value.get<long long>() < 0)))) {
+              || (key == "length" && !champsim::type_registry::is_count(value))) {
             malformed(fmt::format("a phase's \"{}\" must be a {}", key, key == "name" ? "string" : is_flag ? "boolean" : "whole number that is not negative"));
           }
         }
@@ -354,7 +355,9 @@ public:
 
     // Completion: per-producer EOF (policy-dependent) and progress thresholds.
     for (auto& tracked : tracked_) {
-      if (tracked.complete) {
+      // A consumer that completed the phase is done with it, except that under complete_all the end of
+      // its producers still ends the phase for the others.
+      if (tracked.complete && !(complete_all_on_eof_ && tracked.consumer->producers_eof())) {
         continue;
       }
 
