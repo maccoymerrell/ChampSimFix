@@ -470,10 +470,19 @@ void DRAM_CHANNEL::begin_phase(bool warmup)
 {
   if (warmup) {
     // Warmup answers every queued request at once, so nothing is left for a bank or the data bus to finish.
+    // A request still queued when warmup ends has to be scheduled afresh.
     for (auto& b_req : bank_request) {
       b_req.valid = false;
     }
     active_request = std::end(bank_request);
+    for (auto* queue : {&RQ, &WQ}) {
+      for (auto& entry : *queue) {
+        if (entry.has_value() && entry->scheduled) {
+          entry->scheduled = false;
+          entry->ready_time = current_time;
+        }
+      }
+    }
   }
 }
 
