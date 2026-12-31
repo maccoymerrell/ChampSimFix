@@ -55,7 +55,8 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
     confidence_q[i] = 0;
     delta_q[i] = 0;
   }
-  confidence_q[0] = 100;
+  if (!std::empty(confidence_q))
+    confidence_q[0] = 100;
   GHR.global_accuracy = GHR.pf_issued ? ((100 * GHR.pf_useful) / GHR.pf_issued) : 0;
 
   if constexpr (SPP_DEBUG_PRINT) {
@@ -85,7 +86,7 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
     PT.read_pattern(curr_sig, delta_q, confidence_q, lookahead_way, lookahead_conf, pf_q_tail, depth);
 
     do_lookahead = 0;
-    for (uint32_t i = pf_q_head; i < pf_q_tail; i++) {
+    for (uint32_t i = pf_q_head; i < pf_q_tail && i < std::size(confidence_q); i++) {
       if (confidence_q[i] >= PF_THRESHOLD) {
         champsim::address pf_addr{champsim::block_number{base_addr} + delta_q[i]};
 
@@ -407,7 +408,7 @@ void spp_dev::PATTERN_TABLE::read_pattern(uint32_t curr_sig, std::vector<typenam
     if constexpr (SPP_DEBUG_PRINT) {
       std::cout << "global_accuracy: " << _parent->GHR.global_accuracy << " lookahead_conf: " << lookahead_conf << std::endl;
     }
-  } else {
+  } else if (pf_q_tail < confidence_q.size()) {
     confidence_q[pf_q_tail] = 0;
   }
 }
