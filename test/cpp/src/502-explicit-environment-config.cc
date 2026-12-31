@@ -520,3 +520,39 @@ SCENARIO("Explicit environment with custom config still has correct cache sizes"
     }
   }
 }
+
+// ====== Deadlock threshold ======
+
+SCENARIO("The explicit environment derives its deadlock threshold from its modules' clocks") {
+  GIVEN("The shipped explicit configuration, which describes the legacy default's system") {
+    auto builder = ModuleBuilder{"test_shipped_explicit_env", "ENVIRONMENT"};
+    builder.add_parameter("config_json", load_config("../../champsim_config_explicit.json"));
+    builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}, {"heartbeat_frequency", 1000}});
+    auto* env = champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
+
+    THEN("It is the legacy default's: two times 500000, for a 250 ps core and a 625 ps memory controller") {
+      REQUIRE(env->get_deadlock_cycles() == 1000000);
+    }
+  }
+  GIVEN("A configuration whose modules all share one clock period") {
+    auto config = load_config("explicit-1core.json");
+    std::function<void(json&)> same_clock = [&](json& node) {
+      if (node.is_object()) {
+        for (const auto* key : {"clock_period", "mc_period"}) {
+          if (node.contains(key))
+            node[key] = json{{"time", "500p"}};
+        }
+      }
+      if (node.is_structured()) {
+        for (auto& child : node)
+          same_clock(child);
+      }
+    };
+    same_clock(config);
+    auto* env = make_explicit_env(config);
+
+    THEN("It is 500000") {
+      REQUIRE(env->get_deadlock_cycles() == 500000);
+    }
+  }
+}

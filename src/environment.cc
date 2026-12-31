@@ -399,8 +399,7 @@ champsim::environment::environment(ModuleBuilder builder)
     module_order_.emplace_back(name, iface);
   }
 
-  // Deadlock threshold, as the legacy environment sets it: 500000 cycles of the slowest clock for
-  // each cycle of the fastest.
+  // Deadlock threshold, from the periods of the slowest and the fastest clock.
   {
     using ps_rep = champsim::chrono::picoseconds::rep;
     ps_rep min_ps = std::numeric_limits<ps_rep>::max();
@@ -410,8 +409,7 @@ champsim::environment::environment(ModuleBuilder builder)
       max_ps = std::max(max_ps, op.clock_period.count());
     }
     if (max_ps > 0) {
-      const auto ratio = std::max(ps_rep{1}, max_ps / min_ps);
-      deadlock_cycles_ = static_cast<int>(std::min(ratio * 500000, ps_rep{std::numeric_limits<int>::max()}));
+      deadlock_cycles_ = deadlock_cycles_for(max_ps, min_ps);
     }
   }
 

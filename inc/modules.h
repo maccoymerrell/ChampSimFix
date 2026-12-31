@@ -1405,6 +1405,10 @@ struct environment_module : public module_base<environment_module, environment_m
   // constructed its phase controllers; it exits with a diagnostic on misconfiguration.
   void validate_phase_governance() const;
 
+  // The deadlock threshold of a system whose fastest and slowest clocks differ by the ratio
+  // larger / smaller (of two frequencies, or of two periods): 500000 cycles for each whole multiple.
+  static int deadlock_cycles_for(int64_t larger, int64_t smaller);
+
   virtual ~environment_module() = default;
 };
 

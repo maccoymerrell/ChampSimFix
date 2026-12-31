@@ -16,7 +16,10 @@
 
 #include "modules.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -114,6 +117,14 @@ static champsim::modules::memory_controller_module::register_interface memory_co
 static champsim::modules::vmem_module::register_interface vmem_iface_reg("vmem", "virtual memories");
 static champsim::modules::page_table_walker_module::register_interface ptw_iface_reg("page_table_walker", "page table walkers");
 static champsim::modules::core_module::register_interface core_iface_reg("core", "cores");
+int champsim::modules::environment_module::deadlock_cycles_for(int64_t larger, int64_t smaller)
+{
+  constexpr int64_t cycles_per_multiple = 500000;
+  constexpr int64_t most_cycles = std::numeric_limits<int>::max();
+  const auto ratio = std::clamp(larger / std::max(smaller, int64_t{1}), int64_t{1}, most_cycles / cycles_per_multiple + 1);
+  return static_cast<int>(std::min(ratio * cycles_per_multiple, most_cycles));
+}
+
 static champsim::modules::environment_module::register_interface env_iface_reg("environment", "environments");
 
 // Submodule interfaces. These are created by their parent modules (a core

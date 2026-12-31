@@ -437,9 +437,8 @@
       "frequency": "$heartbeat_frequency"
     },
     {
-      "_comment": "Phase controller: drives warmup + simulation from CLI -w/-i via $vars; deadlock_cycles is the legacy default's threshold (omit it to inherit the environment's own estimate).",
+      "_comment": "Phase controller: drives warmup + simulation from CLI -w/-i via $vars.",
       "name": "phase_controller", "module": "phase_controller", "model": "PHASE_CONTROLLER",
-      "deadlock_cycles": 1000000,
       "warmup_length": "$warmup_instructions", "simulation_length": "$simulation_instructions"
     }
   ]

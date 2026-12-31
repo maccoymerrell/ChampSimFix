@@ -1075,10 +1075,7 @@ try {
     int dram_mc_freq = data_rate / 2;
     max_freq = std::max(max_freq, dram_mc_freq);
     min_freq = std::min(min_freq, dram_mc_freq);
-    if (min_freq <= 0)
-      min_freq = 1;
-    int64_t ratio = std::max(int64_t{1}, static_cast<int64_t>(max_freq) / min_freq);
-    deadlock_cycles_ = static_cast<int>(std::min(ratio * 500000, int64_t{std::numeric_limits<int>::max()}));
+    deadlock_cycles_ = deadlock_cycles_for(max_freq, min_freq);
   }
 
   // Populate generic storage from local variables
