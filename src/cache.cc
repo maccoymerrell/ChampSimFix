@@ -627,14 +627,17 @@ uint64_t CACHE::get_way(uint64_t address, uint64_t /*unused set index*/) const
 }
 // LCOV_EXCL_STOP
 
-long CACHE::invalidate_entry(champsim::address inval_addr)
+long CACHE::invalidate_entry(champsim::address inval_addr, champsim::origin scope)
 {
   auto [begin, end] = get_set_span(inval_addr);
-  auto inv_way = std::find_if(begin, end, matches_address(inval_addr));
-
-  if (inv_way != end) {
-    inv_way->valid = false;
-  }
+  auto in_scope = [matcher = matches_address(inval_addr), scope](const auto& entry) {
+    return matcher(entry) && (!scope.has_producer() || entry.address_space == champsim::origin::invalid_id || entry.address_space == scope.asid());
+  };
+  auto inv_way = std::find_if(begin, end, in_scope);
+  std::for_each(inv_way, end, [in_scope](auto& entry) {
+    if (in_scope(entry))
+      entry.valid = false;
+  });
 
   return std::distance(begin, inv_way);
 }
