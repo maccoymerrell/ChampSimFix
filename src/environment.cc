@@ -290,8 +290,6 @@ champsim::environment::environment(ModuleBuilder builder)
     // Canonical system-wide values (derived where not configured)
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);
-    g.add_parameter("log2_block_size", static_cast<unsigned>(champsim::lg2(block_size_)));
-    g.add_parameter("log2_page_size", static_cast<unsigned>(champsim::lg2(page_size_)));
   }
   // Sync cached address extents with the new globals so the hot path avoids a per-slice lookup.
   champsim::refresh_address_extents();

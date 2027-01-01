@@ -390,8 +390,6 @@ try {
     auto& g = ModuleBuilder::globals();
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);
-    g.add_parameter("log2_block_size", log2_block_size);
-    g.add_parameter("log2_page_size", log2_page_size);
   }
   // Sync the cached address extents with the freshly-published globals.
   champsim::refresh_address_extents();

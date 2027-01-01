@@ -20,8 +20,6 @@ void reset_globals_to_defaults()
   g = champsim::modules::ModuleBuilder{"<globals>", "<globals>"};
   g.add_parameter("block_size",      64u);
   g.add_parameter("page_size",       4096u);
-  g.add_parameter("log2_block_size", 6u);
-  g.add_parameter("log2_page_size",  12u);
   // Re-sync the cached extents used by page_number / block_offset / etc.
   champsim::refresh_address_extents();
 }

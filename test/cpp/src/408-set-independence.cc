@@ -31,7 +31,7 @@ struct test_fixture {
                 .add_parameter("mshr_size", static_cast<uint32_t>(8))
                 .add_parameter("num_sets", static_cast<uint32_t>(set))
                 .add_parameter("num_ways", static_cast<uint32_t>(way))
-                .add_parameter("offset_bits", champsim::data::bits{champsim::modules::ModuleBuilder::globals().get_parameter<unsigned>("log2_block_size")})
+                .add_parameter("offset_bits", champsim::data::bits{champsim::lg2(champsim::modules::ModuleBuilder::globals().get_parameter<unsigned>("block_size"))})
                 .add_parameter("upper_levels", std::vector<champsim::modules::channel_module*>{&mock_ul.queues})
                 .add_parameter("lower_level", static_cast<champsim::modules::channel_module*>(&mock_ll.queues))
                 .add_parameter("hit_latency", static_cast<uint64_t>(hit_latency))

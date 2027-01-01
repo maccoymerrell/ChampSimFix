@@ -42,7 +42,7 @@ VirtualMemory::VirtualMemory(champsim::modules::ModuleBuilder builder)
       dram(builder.get_parameter<champsim::modules::memory_controller_module*>("dram")),
       minor_fault_penalty(builder.get_parameter<champsim::chrono::clock::duration>("minor_fault_penalty")),
       pt_levels(builder.get_parameter<std::size_t>("page_table_levels")), pte_page_size(builder.get_parameter<champsim::data::bytes>("page_table_page_size")),
-      page_size_(builder.get_parameter<unsigned>("page_size")), log2_page_size_(builder.get_parameter<unsigned>("log2_page_size")),
+      page_size_(builder.get_parameter<unsigned>("page_size")), log2_page_size_(champsim::lg2(builder.get_parameter<unsigned>("page_size"))),
       next_pte_page(pte_page_extent(builder, log2_page_size_, pte_page_size), 0)
 {
   assert(pte_page_size > 1_kiB);
