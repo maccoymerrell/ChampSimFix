@@ -84,8 +84,6 @@ struct globals_default_initializer {
     auto& g = champsim::modules::ModuleBuilder::globals();
     g.add_parameter("block_size", 64u);
     g.add_parameter("page_size", 4096u);
-    g.add_parameter("log2_block_size", 6u);
-    g.add_parameter("log2_page_size", 12u);
   }
 };
 static globals_default_initializer _globals_default_init;

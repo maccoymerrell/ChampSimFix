@@ -346,8 +346,6 @@ champsim::environment::environment(ModuleBuilder builder)
     // Canonical system-wide values (derived where not configured)
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);
-    g.add_parameter("log2_block_size", static_cast<unsigned>(champsim::lg2(block_size_)));
-    g.add_parameter("log2_page_size", static_cast<unsigned>(champsim::lg2(page_size_)));
     g.add_parameter("num_consumers", num_consumers);
     g.add_parameter("num_producers", num_producers);
     g.add_parameter("num_producer_groups", num_producer_groups);

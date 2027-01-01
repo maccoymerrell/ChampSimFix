@@ -180,8 +180,8 @@ TEST_CASE("Values can be translated to higher extents")
 TEST_CASE("The page and block extents follow the sizes published as globals")
 {
   auto& globals = champsim::modules::ModuleBuilder::globals();
-  globals.add_parameter("log2_page_size", 13u);
-  globals.add_parameter("log2_block_size", 7u);
+  globals.add_parameter("page_size", 8192u);
+  globals.add_parameter("block_size", 128u);
   champsim::refresh_address_extents();
 
   const champsim::address address{0x6080};

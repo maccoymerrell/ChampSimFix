@@ -58,8 +58,8 @@ public:
   va_ampm_lite(champsim::modules::ModuleBuilder builder)
       : cache_(builder.get_parent<champsim::modules::cache_module>()), page_size_(builder.get_parameter<unsigned>("page_size")),
         block_size_(builder.get_parameter<unsigned>("block_size")),
-        block_in_page_extent_(champsim::data::bits{builder.get_parameter<unsigned>("log2_page_size")},
-                              champsim::data::bits{builder.get_parameter<unsigned>("log2_block_size")})
+        block_in_page_extent_(champsim::data::bits{champsim::lg2(builder.get_parameter<unsigned>("page_size"))},
+                              champsim::data::bits{champsim::lg2(builder.get_parameter<unsigned>("block_size"))})
   {
   }
 

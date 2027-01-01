@@ -1415,8 +1415,8 @@ struct environment_module : public module_base<environment_module, environment_m
   virtual std::size_t get_num(const std::string& interface_name) const { return view(interface_name).size(); }
   virtual unsigned get_block_size() const { return 64; }
   virtual unsigned get_page_size() const { return 4096; }
-  virtual unsigned get_log2_block_size() const { return 6; }
-  virtual unsigned get_log2_page_size() const { return 12; }
+  unsigned get_log2_block_size() const { return champsim::lg2(get_block_size()); }
+  unsigned get_log2_page_size() const { return champsim::lg2(get_page_size()); }
   virtual int get_deadlock_cycles() const { return 500; }
 
   // New: allow snooping of ModuleBuilder parameters by module name

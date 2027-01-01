@@ -41,7 +41,7 @@ PageTableWalker::PageTableWalker(champsim::modules::ModuleBuilder builder)
   if (std::find(std::begin(upper_levels), std::end(upper_levels), lower_level) != std::end(upper_levels)) {
     builder.bad_parameter("lower_level", "must not also be one of the walker's upper_levels");
   }
-  log2_page_size_ = builder.get_parameter<unsigned>("log2_page_size");
+  log2_page_size_ = champsim::lg2(builder.get_parameter<unsigned>("page_size"));
   auto local_pscl_dims = builder.get_parameter<std::vector<std::array<uint32_t, 3>>>("pscl_dims");
   auto pt_levels = vmem->get_pt_levels();
   // Valid PSCL levels are [2, pt_levels]. Level 1 is never cached (handle_fill
