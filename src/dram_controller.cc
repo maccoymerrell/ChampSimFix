@@ -19,12 +19,17 @@
 #include <algorithm>
 #include <cfenv>
 #include <cmath>
+#include <string>
+#include <vector>
 #include <fmt/core.h>
+#include <nlohmann/json.hpp>
 
 #include "deadlock.h"
 #include "instruction.h"
+#include "json_stat_builder.h"
 #include "util/bits.h" // for lg2, bitmask
 #include "util/span.h"
+#include "util/stat_format.h"
 #include "util/units.h"
 
 namespace
@@ -137,10 +142,10 @@ long DRAM_CHANNEL::operate()
 {
   long progress{0};
 
-  if (warmup) {
+  if (is_warmup()) {
     for (auto& entry : RQ) {
       if (entry.has_value()) {
-        response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me};
+        response_type response{entry->address, entry->v_address, entry->data, entry->pf_metadata, entry->instr_depend_on_me, entry->origin};
         for (auto* ret : entry.value().to_return) {
           ret->push_back(response);
         }
@@ -174,8 +179,8 @@ long DRAM_CHANNEL::finish_dbus_request()
   long progress{0};
 
   if (active_request != std::end(bank_request) && active_request->ready_time <= current_time) {
-    response_type response{active_request->pkt->value().address, active_request->pkt->value().v_address, active_request->pkt->value().data,
-                           active_request->pkt->value().pf_metadata, active_request->pkt->value().instr_depend_on_me};
+    response_type response{active_request->pkt->value().address,     active_request->pkt->value().v_address,          active_request->pkt->value().data,
+                           active_request->pkt->value().pf_metadata, active_request->pkt->value().instr_depend_on_me, active_request->pkt->value().origin};
     for (auto* ret : active_request->pkt->value().to_return) {
       ret->push_back(response);
     }
@@ -413,34 +418,52 @@ void MEMORY_CONTROLLER::initialize()
 
 void DRAM_CHANNEL::initialize() {}
 
-void MEMORY_CONTROLLER::begin_phase()
+void MEMORY_CONTROLLER::begin_phase(bool warmup)
 {
   std::size_t chan_idx = 0;
   for (auto& chan : channels) {
     DRAM_CHANNEL::stats_type new_stats;
     new_stats.name = "Channel " + std::to_string(chan_idx++);
     chan.sim_stats = new_stats;
-    chan.warmup = warmup;
+    chan._begin_phase(warmup);
   }
 
   for (auto* ul : queues) {
-    channel_type::stats_type ul_new_roi_stats;
     channel_type::stats_type ul_new_sim_stats;
-    ul->get_roi_stats() = ul_new_roi_stats;
     ul->get_sim_stats() = ul_new_sim_stats;
   }
 }
 
-void DRAM_CHANNEL::begin_phase() {}
-
-void MEMORY_CONTROLLER::end_phase(unsigned cpu)
+void DRAM_CHANNEL::begin_phase(bool warmup)
 {
-  for (auto& chan : channels) {
-    chan.end_phase(cpu);
+  if (warmup) {
+    // Warmup answers every queued request at once, so nothing is left for a bank or the data bus to finish.
+    // A request still queued when warmup ends has to be scheduled afresh.
+    for (auto& b_req : bank_request) {
+      b_req.valid = false;
+    }
+    active_request = std::end(bank_request);
+    for (auto* queue : {&RQ, &WQ}) {
+      for (auto& entry : *queue) {
+        if (entry.has_value() && entry->scheduled) {
+          entry->scheduled = false;
+          entry->ready_time = current_time;
+        }
+      }
+    }
   }
 }
 
-void DRAM_CHANNEL::end_phase(unsigned /*cpu*/) { roi_stats = sim_stats; }
+void MEMORY_CONTROLLER::end_phase(champsim::stat_report& out)
+{
+  out.line("");
+  out.line("DRAM Statistics");
+  std::size_t i = 0;
+  for (const auto& chan : channels) {
+    out.line("");
+    format_stats(chan.sim_stats, i++, out);
+  }
+}
 
 bool DRAM_ADDRESS_MAPPING::is_collision(champsim::address a, champsim::address b) const
 {
@@ -480,8 +503,8 @@ void DRAM_CHANNEL::check_read_collision()
       };
       // write forward
       if (auto wq_it = std::find_if(std::begin(WQ), std::end(WQ), checker); wq_it != std::end(WQ)) {
-        response_type response{rq_it->value().address, rq_it->value().v_address, wq_it->value().data, rq_it->value().pf_metadata,
-                               rq_it->value().instr_depend_on_me};
+        response_type response{rq_it->value().address,     rq_it->value().v_address,          wq_it->value().data,
+                               rq_it->value().pf_metadata, rq_it->value().instr_depend_on_me, rq_it->value().origin};
         for (auto* ret : rq_it->value().to_return) {
           ret->push_back(response);
         }
@@ -538,8 +561,7 @@ void MEMORY_CONTROLLER::initiate_requests()
 DRAM_CHANNEL::request_type::request_type(const champsim::request& req)
     : pf_metadata(req.pf_metadata), address(req.address), v_address(req.address), data(req.data), instr_depend_on_me(req.instr_depend_on_me)
 {
-  asid[0] = req.asid[0];
-  asid[1] = req.asid[1];
+  origin = req.origin;
 }
 
 bool MEMORY_CONTROLLER::add_rq(const request_type& packet, champsim::modules::channel_module* ul)
@@ -675,13 +697,27 @@ champsim::modules::memory_controller_module::stats_type MEMORY_CONTROLLER::get_s
   }
 }
 
-champsim::modules::memory_controller_module::stats_type MEMORY_CONTROLLER::get_roi_stats(std::size_t channel_no) const
+void champsim::modules::memory_controller_module::format_stats(const stats_type& stats, std::size_t channel_no, champsim::stat_report& out)
 {
-  if (channel_no < std::size(channels)) {
-    return channels[channel_no].roi_stats;
-  } else {
-    throw std::out_of_range("Channel number out of range");
-  }
+  out.line(fmt::format("{} RQ ROW_BUFFER_HIT: {:10}", stats.name, stats.RQ_ROW_BUFFER_HIT));
+  out.line(fmt::format("  ROW_BUFFER_MISS: {:10}", stats.RQ_ROW_BUFFER_MISS));
+  out.line(fmt::format("  AVG DBUS CONGESTED CYCLE: {}", champsim::print_ratio(stats.dbus_cycle_congested, stats.dbus_count_congested)));
+  out.line(fmt::format("{} WQ ROW_BUFFER_HIT: {:10}", stats.name, stats.WQ_ROW_BUFFER_HIT));
+  out.line(fmt::format("  ROW_BUFFER_MISS: {:10}", stats.WQ_ROW_BUFFER_MISS));
+  out.line(fmt::format("  FULL: {:10}", stats.WQ_FULL));
+
+  if (stats.refresh_cycles > 0)
+    out.line(fmt::format("{} REFRESHES ISSUED: {:10}", stats.name, stats.refresh_cycles));
+  else
+    out.line(fmt::format("{} REFRESHES ISSUED: -", stats.name));
+
+  auto b = out.json().group("channel " + std::to_string(channel_no));
+  b.add("RQ ROW_BUFFER_HIT", stats.RQ_ROW_BUFFER_HIT)
+      .add("RQ ROW_BUFFER_MISS", stats.RQ_ROW_BUFFER_MISS)
+      .add("WQ ROW_BUFFER_HIT", stats.WQ_ROW_BUFFER_HIT)
+      .add("WQ ROW_BUFFER_MISS", stats.WQ_ROW_BUFFER_MISS)
+      .add("AVG DBUS CONGESTED CYCLE", std::ceil(stats.dbus_cycle_congested) / std::ceil(stats.dbus_count_congested))
+      .add("REFRESHES ISSUED", stats.refresh_cycles);
 }
 
 champsim::modules::memory_controller_module::register_module<MEMORY_CONTROLLER> register_memory_controller_module("DEFAULT_MEMORY_CONTROLLER");

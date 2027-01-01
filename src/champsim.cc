@@ -18,12 +18,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <numeric>
+#include <utility>
 #include <vector>
 #include <fmt/chrono.h>
 #include <fmt/core.h>
 
 #include "event_listeners.h"
+#include "identity_registry.h"
 #include "modules.h"
 #include "ooo_cpu.h"
 #include "operable.h"
@@ -69,9 +72,28 @@ phase_stats do_phase(const phase_info& phase, modules::environment_module& env, 
 
   // Initialize phase
   for (champsim::operable& op : operables) {
-    op.warmup = is_warmup;
-    op.begin_phase();
+    op._begin_phase(is_warmup);
   }
+
+  auto end_phase_on_modules = [&env]() {
+    std::vector<std::pair<champsim::module_lifecycle*, champsim::stat_report>> reports;
+    for (champsim::module_lifecycle& lifecycle : env.typed_view<champsim::module_lifecycle>("module_lifecycle")) {
+      champsim::stat_report report;
+      lifecycle.end_phase(report);
+      if (!report.empty()) {
+        reports.emplace_back(&lifecycle, std::move(report));
+      }
+    }
+    std::stable_sort(std::begin(reports), std::end(reports),
+                     [](const auto& lhs, const auto& rhs) { return lhs.first->stat_interface() < rhs.first->stat_interface(); });
+    phase_stats::region collected{{}, nlohmann::json::object()};
+    for (const auto& [lifecycle, report] : reports) {
+      collected.lines.insert(collected.lines.end(), report.text().begin(), report.text().end());
+      collected.stats[lifecycle->stat_interface()][lifecycle->stat_model()][lifecycle->stat_name()] = report.json_object();
+    }
+    return collected;
+  };
+  std::map<std::string, phase_stats::region> roi;
 
   const auto time_quantum = std::accumulate(std::cbegin(operables), std::cend(operables), champsim::chrono::clock::duration::max(),
                                             [](const auto acc, const operable& y) { return std::min(acc, y.clock_period); });
@@ -143,9 +165,7 @@ phase_stats do_phase(const phase_info& phase, modules::environment_module& env, 
 
     for (champsim::modules::core_module& cpu : cores) {
       if (next_phase_complete[cpu.get_cpu_num()] != phase_complete[cpu.get_cpu_num()]) {
-        for (champsim::operable& op : operables) {
-          op.end_phase(cpu.get_cpu_num());
-        }
+        roi[cpu.consumer_name()] = end_phase_on_modules();
 
         fmt::print("{} finished CPU {} instructions: {} cycles: {} cumulative IPC: {:.4g} (Simulation time: {:%H hr %M min %S sec})\n", phase_name,
                    cpu.get_cpu_num(), cpu.sim_instr(), cpu.sim_cycle(), std::ceil(cpu.sim_instr()) / std::ceil(cpu.sim_cycle()), elapsed_time());
@@ -164,33 +184,95 @@ phase_stats do_phase(const phase_info& phase, modules::environment_module& env, 
   stats.name = phase.name;
 
   for (std::size_t i = 0; i < std::size(trace_index); ++i) {
-    stats.trace_names.push_back(trace_names.at(trace_index.at(i)));
+    stats.workloads.emplace_back(static_cast<int>(i), trace_names.at(trace_index.at(i)));
   }
 
-  std::transform(std::begin(cores), std::end(cores), std::back_inserter(stats.sim_cpu_stats),
-                 [](const champsim::modules::core_module& cpu) { return cpu.get_sim_stats(); });
-  std::transform(std::begin(cores), std::end(cores), std::back_inserter(stats.roi_cpu_stats),
-                 [](const champsim::modules::core_module& cpu) { return cpu.get_roi_stats(); });
+  auto sim = end_phase_on_modules();
+  stats.lines = std::move(sim.lines);
+  stats.stats = std::move(sim.stats);
+  stats.roi = std::move(roi);
 
-  auto caches = env.typed_view<champsim::modules::cache_module>("cache");
-  std::transform(std::begin(caches), std::end(caches), std::back_inserter(stats.sim_cache_stats),
-                 [](const champsim::modules::cache_module& cache) { return cache.get_sim_stats(); });
-  std::transform(std::begin(caches), std::end(caches), std::back_inserter(stats.roi_cache_stats),
-                 [](const champsim::modules::cache_module& cache) { return cache.get_roi_stats(); });
+  return stats;
+}
 
-  for (champsim::modules::memory_controller_module& dram : env.typed_view<champsim::modules::memory_controller_module>("memory_controller")) {
-    for (std::size_t chan_no = 0; chan_no < dram.get_num_channels(); ++chan_no) {
-      stats.sim_dram_stats.push_back(dram.get_sim_stats(chan_no));
-      stats.roi_dram_stats.push_back(dram.get_roi_stats(chan_no));
+// Assign framework-internal identities: consumers enumerate densely in config order; each producer gets its own id unless producers share a
+// "producer_group" label. Configs never contain the numbers; only origins carry them.
+void assign_identities(modules::environment_module& env)
+{
+  identities().clear();
+
+  int next_consumer = 0;
+  for (auto& consumer : env.typed_view<modules::packet_consumer>("packet_consumer")) {
+    if (consumer.get().consumer_id_pinned()) {
+      continue; // mirrors another consumer's identity; owns no slot
+    }
+    consumer.get().set_consumer_id(next_consumer);
+    identities().register_consumer(next_consumer, consumer.get().consumer_name());
+    ++next_consumer;
+  }
+
+  auto num_consumers = modules::ModuleBuilder::globals().get_parameter<std::size_t>("num_consumers", true, std::size_t{0});
+  if (num_consumers > 0 && static_cast<std::size_t>(next_consumer) > num_consumers) {
+    fmt::print("ERROR: {} consumers found but num_consumers is {} — per-consumer tables would index out of bounds. "
+               "Remove or raise the root config key \"num_consumers\".\n",
+               next_consumer, num_consumers);
+    std::exit(-1);
+  }
+
+  uint32_t next_producer_group = 0;
+  std::map<std::string, uint32_t> producer_group_labels;
+  for (auto& producer : env.typed_view<modules::packet_producer>("packet_producer")) {
+    if (producer.get().producer_id_pinned()) {
+      continue; // mirrors another producer's id; owns no slot
+    }
+    const auto& label = producer.get().producer_group();
+    if (label.empty()) {
+      producer.get().set_producer_id(next_producer_group);
+      identities().register_producer(next_producer_group, producer.get().producer_name());
+      ++next_producer_group;
+    } else {
+      auto [it, fresh] = producer_group_labels.try_emplace(label, next_producer_group);
+      if (fresh) {
+        ++next_producer_group;
+      }
+      producer.get().set_producer_id(it->second);
+      identities().register_producer(it->second, producer.get().producer_name());
     }
   }
 
-  return stats;
+  auto num_producer_groups = modules::ModuleBuilder::globals().get_parameter<std::size_t>("num_producer_groups", true, std::size_t{0});
+  if (num_producer_groups > 0 && static_cast<std::size_t>(next_producer_group) > num_producer_groups) {
+    fmt::print("ERROR: {} producer groups found but num_producer_groups is {} — per-producer tables would index out of bounds. "
+               "Remove or raise the root config key \"num_producer_groups\".\n",
+               next_producer_group, num_producer_groups);
+    std::exit(-1);
+  }
+
+  // Warm each producer's page-table root in producer-id order, so physical page assignment is a pure function of config rather than runtime walk timing.
+  for (auto& vm : env.typed_view<modules::vmem_module>("vmem")) {
+    for (uint32_t producer = 0; producer < next_producer_group; ++producer) {
+      (void)vm.get().get_pte_pa(champsim::origin{champsim::origin::invalid_id, producer}, champsim::page_number{}, vm.get().get_pt_levels());
+    }
+  }
+}
+
+identity_registry& identities()
+{
+  static identity_registry registry;
+  return registry;
 }
 
 // simulation entry point
 std::vector<phase_stats> main(modules::environment_module& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces)
 {
+  assign_identities(env);
+  for (modules::vmem_module& vm : env.typed_view<modules::vmem_module>("vmem")) {
+    for (modules::packet_consumer& consumer : env.typed_view<modules::packet_consumer>("packet_consumer")) {
+      (void)vm.get_pte_pa(champsim::origin{}.with_producer(static_cast<champsim::origin::id_type>(consumer.consumer_id())), champsim::page_number{},
+                          vm.get_pt_levels());
+    }
+  }
+
   for (champsim::operable& op : env.typed_view<champsim::operable>("operable")) {
     op.initialize();
   }

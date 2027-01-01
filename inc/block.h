@@ -17,7 +17,9 @@
 #ifndef BLOCK_H
 #define BLOCK_H
 
+#include "address.h"
 #include "champsim.h"
+#include "origin.h"
 
 namespace champsim
 {
@@ -31,6 +33,10 @@ struct cache_block {
   champsim::address data{};
 
   uint32_t pf_metadata = 0;
+
+  // The address space `address` belongs to when it is a virtual address (a TLB entry); the invalid id
+  // when it is a physical one, which needs no qualification.
+  champsim::origin::id_type address_space = champsim::origin::invalid_id;
 };
 } // namespace champsim
 

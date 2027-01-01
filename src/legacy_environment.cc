@@ -308,7 +308,6 @@ struct ptw_config {
   std::string name;
   std::string model = "DEFAULT_PTW";
   std::string lower_level; // the L1D cache this PTW uses
-  int cpu_index = 0;
   int frequency = 4000;
   std::size_t queue_factor = 32;
   json config;
@@ -383,13 +382,16 @@ try {
   unsigned log2_block_size = static_cast<unsigned>(champsim::lg2(block_size_));
   unsigned log2_page_size = static_cast<unsigned>(champsim::lg2(page_size_));
   std::size_t num_cores_cfg = config.value("num_cores", 1u);
-  num_cpus_ = num_cores_cfg;
 
   // Pre-construction: publish system-wide globals (readable via get_parameter fall-through).
+  // Legacy env = one core + one instruction_producer per num_cores, so consumers == producers == num_cores.
   {
     auto& g = ModuleBuilder::globals();
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);
+    g.add_parameter("num_consumers", num_cores_cfg);
+    g.add_parameter("num_producers", num_cores_cfg);
+    g.add_parameter("num_producer_groups", num_cores_cfg); // one unlabeled producer per core: producer groups == producers
   }
   // Sync the cached address extents with the freshly-published globals.
   champsim::refresh_address_extents();
@@ -564,7 +566,6 @@ try {
     ptw_config pc;
     pc.name = cc.ptw_name;
     pc.lower_level = cc.l1d_name;
-    pc.cpu_index = cc.index;
     pc.frequency = cc.frequency;
     pc.queue_factor = 32;
     pc.config = ptw_json;
@@ -785,7 +786,6 @@ try {
       ptw_ul_channels.push_back(channels.at(idx));
     ptw_builder.add_parameter("upper_levels", ptw_ul_channels);
     ptw_builder.add_parameter("vmem", vmem);
-    ptw_builder.add_parameter("cpu", pc.cpu_index);
     ptw_builder.add_parameter("lower_level", channels.at(find_ul_index(pc.lower_level, pc.name)));
     ptw_builder.add_parameter("clock_period", champsim::chrono::picoseconds{freq_to_period(pc.frequency)});
 
@@ -987,6 +987,8 @@ try {
 
     cache_index_map[cc.name] = caches.size();
     builder_params_[cc.name] = cache_builder;
+    // Submodules (prefetchers, replacement policies) self-enroll so views cover them.
+    cache_builder.set_owner_of_submodules(this);
     caches.push_back(module_base<cache_module, environment_module>::create_instance(cache_builder, this));
   }
 
@@ -1034,7 +1036,6 @@ try {
         core_builder.add_submodule("btb", std::move(sub));
       }
     }
-    core_builder.add_parameter("cpu", cc.index);
     core_builder.add_parameter("clock_period", champsim::chrono::picoseconds{freq_to_period(cc.frequency)});
 
     // Forward all JSON scalar overrides (buffer sizes, latencies, etc.)
@@ -1058,6 +1059,8 @@ try {
     json_bandwidth_or_wrapped(core_builder, cc.config, "dib_inorder_width", "dib_inorder_width");
 
     builder_params_[cc.name] = core_builder;
+    // Submodules (branch predictors, BTBs, instruction producers) self-enroll so views cover them.
+    core_builder.set_owner_of_submodules(this);
     cores.push_back(module_base<core_module, environment_module>::create_instance(core_builder, this));
   }
 
@@ -1112,6 +1115,22 @@ try {
   std::exit(-1);
 }
 
+// ====== Nested-instance enrollment ======
+
+void champsim::legacy_environment::enroll_nested_instance(const std::string& interface_name, const std::string& name, std::any instance)
+{
+  if (interface_name.empty()) {
+    return; // interface was never registered by name; nothing to file it under
+  }
+  if (nested_by_name_.count(name) != 0U) {
+    fmt::print("[LEGACY_ENVIRONMENT] ERROR: duplicate nested module name '{}'\n", name);
+    std::exit(-1);
+  }
+  nested_by_name_[name] = instance;
+  nested_by_type_[interface_name].push_back(instance);
+  nested_order_.emplace_back(name, interface_name);
+}
+
 // ====== View function ======
 
 auto champsim::legacy_environment::view(const std::string& interface_type) const -> std::vector<std::any>
@@ -1126,13 +1145,108 @@ auto champsim::legacy_environment::view(const std::string& interface_type) const
         continue;
       auto& vec = modules_by_type_.at(iface);
       auto idx = type_idx[iface]++;
-      result.push_back(static_cast<champsim::operable*>(to_op(vec.at(idx))));
+      // to_operable is a per-instance dynamic_cast: advance the per-interface index for every
+      // instance (to stay aligned with modules_by_type_), but enroll only real operables.
+      if (auto* op = to_op(vec.at(idx))) {
+        result.push_back(op);
+      }
+    }
+    // Nested instances follow, preserving top-level ordering.
+    for (auto& [name, iface] : nested_order_) {
+      auto to_op = champsim::modules::interface_registry::get_to_operable(iface);
+      if (!to_op)
+        continue;
+      if (auto* op = to_op(nested_by_name_.at(name))) {
+        result.push_back(op);
+      }
     }
     return result;
   }
 
-  auto it = modules_by_type_.find(interface_type);
-  if (it == modules_by_type_.end())
-    return {};
-  return it->second;
+  if (interface_type == "module_lifecycle") {
+    std::vector<std::any> result;
+    // Same per-instance dynamic_cast pattern as operable above: a module_lifecycle module may live under
+    // any interface, so advance the index for every instance but enroll only real module_lifecycle modules.
+    std::map<std::string, std::size_t> type_idx;
+    for (auto& [name, iface] : module_order_) {
+      auto to_lifecycle = champsim::modules::interface_registry::get_to_module_lifecycle(iface);
+      if (!to_lifecycle)
+        continue;
+      auto& vec = modules_by_type_.at(iface);
+      auto idx = type_idx[iface]++;
+      if (auto* lifecycle = to_lifecycle(vec.at(idx))) {
+        result.push_back(lifecycle);
+      }
+    }
+    for (auto& [name, iface] : nested_order_) {
+      auto to_lifecycle = champsim::modules::interface_registry::get_to_module_lifecycle(iface);
+      if (!to_lifecycle)
+        continue;
+      if (auto* lifecycle = to_lifecycle(nested_by_name_.at(name))) {
+        result.push_back(lifecycle);
+      }
+    }
+    return result;
+  }
+
+  if (interface_type == "packet_consumer") {
+    std::vector<std::any> result;
+    std::map<std::string, std::size_t> type_idx;
+    for (auto& [name, iface] : module_order_) {
+      auto to_consumer = champsim::modules::interface_registry::get_to_packet_consumer(iface);
+      if (!to_consumer)
+        continue;
+      auto& vec = modules_by_type_.at(iface);
+      auto idx = type_idx[iface]++;
+      // Same per-instance dynamic_cast pattern as operable above: advance the index for every
+      // instance, enroll only real packet_consumers (else nulls leak into the view and get dereferenced).
+      if (auto* consumer = to_consumer(vec.at(idx))) {
+        result.push_back(static_cast<champsim::modules::packet_consumer*>(consumer));
+      }
+    }
+    // Nested instances follow, preserving top-level ordering.
+    for (auto& [name, iface] : nested_order_) {
+      auto to_consumer = champsim::modules::interface_registry::get_to_packet_consumer(iface);
+      if (!to_consumer)
+        continue;
+      if (auto* consumer = to_consumer(nested_by_name_.at(name))) {
+        result.push_back(static_cast<champsim::modules::packet_consumer*>(consumer));
+      }
+    }
+    return result;
+  }
+
+  if (interface_type == "packet_producer") {
+    // Mirrors the packet_consumer aggregate above: per-instance dynamic_cast, null-filtered, top-level then nested.
+    std::vector<std::any> result;
+    std::map<std::string, std::size_t> type_idx;
+    for (auto& [name, iface] : module_order_) {
+      auto to_producer = champsim::modules::interface_registry::get_to_packet_producer(iface);
+      if (!to_producer)
+        continue;
+      auto& vec = modules_by_type_.at(iface);
+      auto idx = type_idx[iface]++;
+      if (auto* producer = to_producer(vec.at(idx))) {
+        result.push_back(static_cast<champsim::modules::packet_producer*>(producer));
+      }
+    }
+    for (auto& [name, iface] : nested_order_) {
+      auto to_producer = champsim::modules::interface_registry::get_to_packet_producer(iface);
+      if (!to_producer)
+        continue;
+      if (auto* producer = to_producer(nested_by_name_.at(name))) {
+        result.push_back(static_cast<champsim::modules::packet_producer*>(producer));
+      }
+    }
+    return result;
+  }
+
+  std::vector<std::any> result;
+  if (auto it = modules_by_type_.find(interface_type); it != modules_by_type_.end()) {
+    result = it->second;
+  }
+  if (auto it = nested_by_type_.find(interface_type); it != nested_by_type_.end()) {
+    result.insert(result.end(), it->second.begin(), it->second.end());
+  }
+  return result;
 }

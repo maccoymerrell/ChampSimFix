@@ -102,8 +102,10 @@ Prefetcher interface
 ``prefetch_line(addr, fill_this_level, metadata)``
     Issue a prefetch request. Called from within a prefetcher module.
 
-``invalidate_entry(addr)``
-    Invalidate the cache line at the given address.
+``invalidate_entry(addr, scope)``
+    Invalidate every cache line at the given address. ``scope`` is an optional ``champsim::origin``: when it names
+    an address space, only that address space's lines are invalidated. A line held by physical address belongs to
+    no address space and is always invalidated.
 
 Status queries
 ^^^^^^^^^^^^^^^^

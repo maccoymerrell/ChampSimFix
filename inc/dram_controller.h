@@ -100,7 +100,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
     bool scheduled = false;
     bool forward_checked = false;
 
-    uint8_t asid[2] = {std::numeric_limits<uint8_t>::max(), std::numeric_limits<uint8_t>::max()};
+    champsim::origin origin{};
 
     uint32_t pf_metadata = 0;
 
@@ -155,7 +155,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
   std::size_t DRAM_ROWS_PER_REFRESH;
 
   using stats_type = dram_stats;
-  stats_type roi_stats, sim_stats;
+  stats_type sim_stats;
 
   // Latencies
   const champsim::chrono::clock::duration tRP, tRCD, tCAS, tRAS, tREF, tRFC, DRAM_DBUS_TURN_AROUND_TIME, DRAM_DBUS_RETURN_TIME, DRAM_DBUS_BANKGROUP_STALL;
@@ -180,8 +180,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
 
   void initialize() final;
   long operate() final;
-  void begin_phase() final;
-  void end_phase(unsigned cpu) final;
+  void begin_phase(bool warmup) final;
   void print_deadlock() final;
 
   std::size_t bank_request_capacity() const;
@@ -214,12 +213,11 @@ public:
 
   void initialize() final;
   long operate() final;
-  void begin_phase() final;
-  void end_phase(unsigned cpu) final;
+  void begin_phase(bool warmup) final;
+  void end_phase(champsim::stat_report& out) final;
   void print_deadlock() final;
 
   stats_type get_sim_stats(std::size_t channel_no) const final;
-  stats_type get_roi_stats(std::size_t channel_no) const final;
   std::size_t get_num_channels() const final { return channels.size(); }
 
   [[nodiscard]] champsim::data::bytes size() const;

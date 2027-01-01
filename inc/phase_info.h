@@ -18,12 +18,11 @@
 #define PHASE_INFO_H
 
 #include <cstdint>
-#include <memory>
+#include <map>
 #include <string>
-#include <string_view>
+#include <utility>
 #include <vector>
-
-#include "modules.h"
+#include <nlohmann/json.hpp>
 
 namespace champsim
 {
@@ -36,12 +35,22 @@ struct phase_info {
   std::vector<std::string> trace_names;
 };
 
+// One measured phase's statistics: what its governed modules reported, in both output formats.
+// lines/stats cover the whole phase; roi holds the same collection for each consumer, by name,
+// taken at the moment that consumer finished the phase.
 struct phase_stats {
+  struct region {
+    std::vector<std::string> lines;
+    nlohmann::json stats;
+  };
+
   std::string name;
-  std::vector<std::string> trace_names;
-  std::vector<champsim::modules::core_module::stats_type> roi_cpu_stats, sim_cpu_stats;
-  std::vector<champsim::modules::cache_module::stats_type> roi_cache_stats, sim_cache_stats;
-  std::vector<champsim::modules::memory_controller_module::stats_type> roi_dram_stats, sim_dram_stats;
+  // (consumer id, workload description) -- the id comes from the consumer being fed, not from
+  // counting producers, so a consumer with two producers names both against itself.
+  std::vector<std::pair<int, std::string>> workloads;
+  std::vector<std::string> lines; // every reporting module's plaintext lines, in interface order
+  nlohmann::json stats;           // [interface][model][instance name]
+  std::map<std::string, region> roi;
 };
 
 } // namespace champsim

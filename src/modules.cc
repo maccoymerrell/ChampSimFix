@@ -66,11 +66,23 @@ int champsim::modules::environment_module::deadlock_cycles_for(int64_t larger, i
   return static_cast<int>(std::min(ratio * cycles_per_multiple, most_cycles));
 }
 
-// Interface registrations: map interface name strings to module_base specializations
-static champsim::modules::channel_module::register_interface channel_iface_reg("channel");
-static champsim::modules::cache_module::register_interface cache_iface_reg("cache");
-static champsim::modules::memory_controller_module::register_interface memory_controller_iface_reg("memory_controller");
-static champsim::modules::vmem_module::register_interface vmem_iface_reg("vmem");
-static champsim::modules::page_table_walker_module::register_interface ptw_iface_reg("page_table_walker");
-static champsim::modules::core_module::register_interface core_iface_reg("core");
-static champsim::modules::environment_module::register_interface env_iface_reg("environment");
+// Interface registrations: map interface name strings to module_base specializations.
+// The optional second argument is the interface's human-readable display name -- a general
+// label for logging, summaries, and diagnostics; when omitted, callers fall back to the
+// interface name.
+static champsim::modules::channel_module::register_interface channel_iface_reg("channel", "channels");
+static champsim::modules::cache_module::register_interface cache_iface_reg("cache", "caches");
+static champsim::modules::memory_controller_module::register_interface memory_controller_iface_reg("memory_controller", "memory controllers");
+static champsim::modules::vmem_module::register_interface vmem_iface_reg("vmem", "virtual memories");
+static champsim::modules::page_table_walker_module::register_interface ptw_iface_reg("page_table_walker", "page table walkers");
+static champsim::modules::core_module::register_interface core_iface_reg("core", "cores");
+static champsim::modules::environment_module::register_interface env_iface_reg("environment", "environments");
+
+// Submodule interfaces. These are created by their parent modules (a core
+// builds its instruction producers, a cache its prefetchers), not by the
+// environment — registering them names the interface for nested-instance
+// enrollment and lets environment views cover them.
+static champsim::modules::prefetcher::register_interface prefetcher_iface_reg("prefetcher", "prefetchers");
+static champsim::modules::replacement::register_interface replacement_iface_reg("replacement", "replacement policies");
+static champsim::modules::branch_predictor::register_interface branch_predictor_iface_reg("branch_predictor", "branch predictors");
+static champsim::modules::btb::register_interface btb_iface_reg("btb", "BTBs");

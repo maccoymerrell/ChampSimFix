@@ -22,16 +22,21 @@
 #include <cstdlib>
 #include <iomanip>
 #include <numeric>
+#include <string_view>
+#include <vector>
 #include <fmt/core.h>
+#include <nlohmann/json.hpp>
 
 #include "bandwidth.h"
 #include "champsim.h"
 #include "chrono.h"
 #include "deadlock.h"
 #include "instruction.h"
+#include "json_stat_builder.h"
 #include "util/algorithm.h"
 #include "util/bits.h"
 #include "util/span.h"
+#include "util/stat_format.h"
 
 CACHE::CACHE(CACHE&& /*other*/) : champsim::modules::cache_module(champsim::chrono::picoseconds{})
 {
@@ -46,14 +51,16 @@ auto CACHE::operator=(CACHE&& /*other*/) -> CACHE&
 }
 
 CACHE::tag_lookup_type::tag_lookup_type(const request_type& req, bool local_pref, bool skip)
-    : address(req.address), v_address(req.v_address), data(req.data), ip(req.ip), instr_id(req.instr_id), pf_metadata(req.pf_metadata), cpu(req.cpu),
-      type(req.type), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated), instr_depend_on_me(req.instr_depend_on_me)
+    : address(req.address), v_address(req.v_address), data(req.data), ip(req.ip), instr_id(req.instr_id), pf_metadata(req.pf_metadata), origin(req.origin),
+      type(req.type), prefetch_from_this(local_pref), skip_fill(skip), is_translated(req.is_translated), virtual_key(req.virtual_key),
+      instr_depend_on_me(req.instr_depend_on_me)
 {
 }
 
 CACHE::fill_type::fill_type(const tag_lookup_type& req, champsim::chrono::clock::time_point _time_enqueued)
-    : address(req.address), v_address(req.v_address), ip(req.ip), instr_id(req.instr_id), cpu(req.cpu), type(req.type),
-      prefetch_from_this(req.prefetch_from_this), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me), to_return(req.to_return)
+    : address(req.address), v_address(req.v_address), ip(req.ip), instr_id(req.instr_id), origin(req.origin), type(req.type),
+      prefetch_from_this(req.prefetch_from_this), virtual_key(req.virtual_key), time_enqueued(_time_enqueued), instr_depend_on_me(req.instr_depend_on_me),
+      to_return(req.to_return)
 {
 }
 
@@ -101,6 +108,7 @@ auto CACHE::fill_block(fill_type fill, uint32_t metadata) -> BLOCK
   to_fill.v_address = fill.v_address;
   to_fill.data = fill.data_promise->data;
   to_fill.pf_metadata = metadata;
+  to_fill.address_space = address_space_of(fill);
 
   return to_fill;
 }
@@ -113,6 +121,14 @@ auto CACHE::matches_address(champsim::address addr) const
 }
 
 template <typename T>
+auto CACHE::matches_entry(const T& entry) const
+{
+  return [matcher = matches_address(entry.address), space = address_space_of(entry)](const auto& other) {
+    return matcher(other) && address_space_of(other) == space;
+  };
+}
+
+template <typename T>
 champsim::address CACHE::module_address(const T& element) const
 {
   auto address = virtual_prefetch ? element.v_address : element.address;
@@ -121,13 +137,14 @@ champsim::address CACHE::module_address(const T& element) const
 
 bool CACHE::handle_fill(const fill_type& fill)
 {
-  cpu = fill.cpu;
+  last_served_origin = fill.origin;
+  last_served_virtual_key = fill.virtual_key;
 
   // find victim
   auto [set_begin, set_end] = get_set_span(fill.address);
   auto way = std::find_if_not(set_begin, set_end, [](auto x) { return x.valid; });
   if (way == set_end) {
-    way = std::next(set_begin, impl_find_victim(fill.cpu, fill.instr_id, get_set_index(fill.address), &*set_begin, fill.ip, fill.address, fill.type));
+    way = std::next(set_begin, impl_find_victim(fill.origin, fill.instr_id, get_set_index(fill.address), &*set_begin, fill.ip, fill.address, fill.type));
   }
   assert(set_begin <= way);
   assert(way <= set_end);
@@ -143,7 +160,7 @@ bool CACHE::handle_fill(const fill_type& fill)
   if (way != set_end && way->valid && way->dirty) {
     request_type writeback_packet;
 
-    writeback_packet.cpu = fill.cpu;
+    writeback_packet.origin = fill.origin;
     writeback_packet.address = way->address;
     writeback_packet.data = way->data;
     writeback_packet.instr_id = fill.instr_id;
@@ -170,7 +187,7 @@ bool CACHE::handle_fill(const fill_type& fill)
 
   auto metadata_thru = impl_prefetcher_cache_fill(module_address(fill), get_set_index(fill.address), way_idx, (fill.type == access_type::PREFETCH),
                                                   evicting_address, fill.data_promise->pf_metadata);
-  impl_replacement_cache_fill(fill.cpu, get_set_index(fill.address), way_idx, module_address(fill), fill.ip, evicting_address, fill.type);
+  impl_replacement_cache_fill(fill.origin, get_set_index(fill.address), way_idx, module_address(fill), fill.ip, evicting_address, fill.type);
 
   if (way != set_end) {
     if (way->valid && way->prefetch) {
@@ -187,9 +204,9 @@ bool CACHE::handle_fill(const fill_type& fill)
   // COLLECT STATS
   if (fill.type != access_type::PREFETCH)
     sim_stats.total_miss_latency_cycles += (current_time - (fill.time_enqueued + clock_period)) / clock_period;
-  sim_stats.fill.increment(std::pair{fill.type, fill.cpu});
+  sim_stats.fill.increment(std::pair{fill.type, fill.origin.cpu()});
 
-  response_type response{fill.address, fill.v_address, fill.data_promise->data, metadata_thru, fill.instr_depend_on_me};
+  response_type response{fill.address, fill.v_address, fill.data_promise->data, metadata_thru, fill.instr_depend_on_me, fill.origin};
   for (auto* ret : fill.to_return) {
     ret->push_back(response);
   }
@@ -199,11 +216,12 @@ bool CACHE::handle_fill(const fill_type& fill)
 
 bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 {
-  cpu = handle_pkt.cpu;
+  last_served_origin = handle_pkt.origin;
+  last_served_virtual_key = handle_pkt.virtual_key;
 
   // access cache
   auto [set_begin, set_end] = get_set_span(handle_pkt.address);
-  auto way = std::find_if(set_begin, set_end, [matcher = matches_address(handle_pkt.address)](const auto& x) { return x.valid && matcher(x); });
+  auto way = std::find_if(set_begin, set_end, [matcher = matches_entry(handle_pkt)](const auto& x) { return x.valid && matcher(x); });
   const auto hit = (way != set_end);
   const auto useful_prefetch = (hit && way->prefetch && !handle_pkt.prefetch_from_this);
 
@@ -220,13 +238,13 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 
   // update replacement policy
   const auto way_idx = std::distance(set_begin, way);
-  impl_update_replacement_state(handle_pkt.cpu, get_set_index(handle_pkt.address), way_idx, module_address(handle_pkt), handle_pkt.ip, {}, handle_pkt.type,
+  impl_update_replacement_state(handle_pkt.origin, get_set_index(handle_pkt.address), way_idx, module_address(handle_pkt), handle_pkt.ip, {}, handle_pkt.type,
                                 hit);
 
   if (hit) {
-    sim_stats.hits.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
+    sim_stats.hits.increment(std::pair{handle_pkt.type, handle_pkt.origin.cpu()});
 
-    response_type response{handle_pkt.address, handle_pkt.v_address, way->data, metadata_thru, handle_pkt.instr_depend_on_me};
+    response_type response{handle_pkt.address, handle_pkt.v_address, way->data, metadata_thru, handle_pkt.instr_depend_on_me, handle_pkt.origin};
     for (auto* ret : handle_pkt.to_return) {
       ret->push_back(response);
     }
@@ -243,17 +261,13 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
   return hit;
 }
 
-auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::pair<fill_type, request_type>
+auto CACHE::forward_packet(const tag_lookup_type& handle_pkt) -> request_type
 {
-  fill_type to_allocate{handle_pkt, current_time};
-
   request_type fwd_pkt;
 
-  fwd_pkt.asid[0] = handle_pkt.asid[0];
-  fwd_pkt.asid[1] = handle_pkt.asid[1];
+  fwd_pkt.origin = handle_pkt.origin;
   fwd_pkt.type = (handle_pkt.type == access_type::WRITE) ? access_type::RFO : handle_pkt.type;
   fwd_pkt.pf_metadata = handle_pkt.pf_metadata;
-  fwd_pkt.cpu = handle_pkt.cpu;
 
   fwd_pkt.address = handle_pkt.address;
   fwd_pkt.v_address = handle_pkt.v_address;
@@ -263,8 +277,9 @@ auto CACHE::mshr_and_forward_packet(const tag_lookup_type& handle_pkt) -> std::p
 
   fwd_pkt.instr_depend_on_me = handle_pkt.instr_depend_on_me;
   fwd_pkt.response_requested = (!handle_pkt.prefetch_from_this || !handle_pkt.skip_fill);
+  fwd_pkt.virtual_key = handle_pkt.virtual_key;
 
-  return std::pair{std::move(to_allocate), std::move(fwd_pkt)};
+  return fwd_pkt;
 }
 
 bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
@@ -277,17 +292,16 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
   fill_type to_allocate{handle_pkt, current_time};
 
-  cpu = handle_pkt.cpu;
-
-  auto mshr_pkt = mshr_and_forward_packet(handle_pkt);
+  last_served_origin = handle_pkt.origin;
+  last_served_virtual_key = handle_pkt.virtual_key;
 
   // check mshr
-  auto fill_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
+  auto fill_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_entry(handle_pkt));
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 
   // check inflight fills
   if (fill_entry == MSHR.end()) {
-    fill_entry = std::find_if(inflight_fills.begin(), inflight_fills.end(), matches_address(handle_pkt.address));
+    fill_entry = std::find_if(inflight_fills.begin(), inflight_fills.end(), matches_entry(handle_pkt));
   }
 
   if (fill_entry != inflight_fills.end()) // miss or fill already inflight
@@ -300,7 +314,7 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     }
 
     // COLLECT STATS
-    sim_stats.miss_merge.increment(std::pair{to_allocate.type, to_allocate.cpu});
+    sim_stats.miss_merge.increment(std::pair{to_allocate.type, to_allocate.origin.cpu()});
 
     *fill_entry = fill_type::merge(*fill_entry, to_allocate);
   } else {
@@ -308,20 +322,21 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
       return false;  // TODO should we allow prefetches anyway if they will not be filled to this level?
     }
 
+    auto fwd_pkt = forward_packet(handle_pkt);
     const bool send_to_rq = (prefetch_as_load || handle_pkt.type != access_type::PREFETCH);
-    bool success = send_to_rq ? lower_level->add_rq(mshr_pkt.second) : lower_level->add_pq(mshr_pkt.second);
+    bool success = send_to_rq ? lower_level->add_rq(fwd_pkt) : lower_level->add_pq(fwd_pkt);
 
     if (!success) {
       return false;
     }
 
     // Allocate an MSHR
-    if (mshr_pkt.second.response_requested) {
-      MSHR.emplace_back(std::move(mshr_pkt.first));
+    if (fwd_pkt.response_requested) {
+      MSHR.emplace_back(std::move(to_allocate));
     }
   }
 
-  sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
+  sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.origin.cpu()});
 
   return true;
 }
@@ -335,10 +350,10 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
   }
 
   fill_type to_allocate{handle_pkt, current_time};
-  to_allocate.data_promise.ready_at(current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY));
+  to_allocate.data_promise.ready_at(current_time + (is_warmup() ? champsim::chrono::clock::duration{} : FILL_LATENCY));
   inflight_fills.push_back(to_allocate);
 
-  sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
+  sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.origin.cpu()});
 
   return true;
 }
@@ -346,7 +361,7 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
 template <bool UpdateRequest>
 auto CACHE::initiate_tag_check(champsim::modules::channel_module* ul)
 {
-  return [time = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](const auto& entry) {
+  return [time = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY), ul](const auto& entry) {
     CACHE::tag_lookup_type retval{entry};
     retval.event_cycle = time;
 
@@ -408,7 +423,7 @@ long CACHE::operate()
   // untranslated entries are admitted this cycle. Translated entries and
   // non-translating caches are never throttled. finish_translation re-admits
   // translated entries directly, so there is nothing to pull from the stash here.
-  auto can_translate = [this](const auto& entry) {
+  auto can_admit = [this](const auto& entry) {
     return entry.is_translated || lower_translate == nullptr
            || (std::count_if(std::begin(inflight_tag_check), std::end(inflight_tag_check), [](const auto& e) { return !e.is_translated; })
                + static_cast<long>(std::size(translation_stash)))
@@ -432,14 +447,14 @@ long CACHE::operate()
       // we don't accidentally consume more bandwidth than expected
       champsim::bandwidth per_upper_tag_bw{std::min(per_upper_bandwidth, champsim::bandwidth::maximum_type{initiate_tag_bw.amount_remaining()})};
       auto bandwidth_consumed =
-          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_translate, initiate_tag_check<true>(ul));
+          champsim::transform_while_n(q.get(), std::back_inserter(inflight_tag_check), per_upper_tag_bw, can_admit, initiate_tag_check<true>(ul));
       channels_bandwidth_consumed.push_back(bandwidth_consumed);
       initiate_tag_bw.consume(bandwidth_consumed);
     }
   }
 
   auto pq_bandwidth_consumed =
-      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_translate, initiate_tag_check<false>());
+      champsim::transform_while_n(internal_PQ, std::back_inserter(inflight_tag_check), initiate_tag_bw, can_admit, initiate_tag_check<false>());
   initiate_tag_bw.consume(pq_bandwidth_consumed);
 
   // Issue translations
@@ -519,14 +534,17 @@ uint64_t CACHE::get_way(uint64_t address, uint64_t /*unused set index*/) const
 }
 // LCOV_EXCL_STOP
 
-long CACHE::invalidate_entry(champsim::address inval_addr)
+long CACHE::invalidate_entry(champsim::address inval_addr, champsim::origin scope)
 {
   auto [begin, end] = get_set_span(inval_addr);
-  auto inv_way = std::find_if(begin, end, matches_address(inval_addr));
-
-  if (inv_way != end) {
-    inv_way->valid = false;
-  }
+  auto in_scope = [matcher = matches_address(inval_addr), scope](const auto& entry) {
+    return matcher(entry) && (!scope.has_producer() || entry.address_space == champsim::origin::invalid_id || entry.address_space == scope.asid());
+  };
+  auto inv_way = std::find_if(begin, end, in_scope);
+  std::for_each(inv_way, end, [in_scope](auto& entry) {
+    if (in_scope(entry))
+      entry.valid = false;
+  });
 
   return std::distance(begin, inv_way);
 }
@@ -542,7 +560,8 @@ bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint3
   request_type pf_packet;
   pf_packet.type = access_type::PREFETCH;
   pf_packet.pf_metadata = prefetch_metadata;
-  pf_packet.cpu = cpu;
+  pf_packet.origin = last_served_origin;
+  pf_packet.virtual_key = last_served_virtual_key;
   pf_packet.address = pf_addr;
   pf_packet.v_address = virtual_prefetch ? pf_addr : champsim::address{};
   pf_packet.is_translated = !virtual_prefetch;
@@ -568,7 +587,11 @@ bool CACHE::prefetch_line(uint64_t /*deprecated*/, uint64_t /*deprecated*/, uint
 void CACHE::finish_packet(const response_type& packet)
 {
   // check MSHR information
-  auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
+  // A virtual key is only this response's if it comes from the same address space. A responder that
+  // does not say whose answer it carries matches on the address alone.
+  auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), [matcher = matches_address(packet.address), answered = packet.origin](const auto& entry) {
+    return matcher(entry) && (!entry.virtual_key || !answered.has_producer() || entry.origin.asid() == answered.asid());
+  });
 
   // sanity check
   if (mshr_entry == MSHR.end()) {
@@ -579,7 +602,7 @@ void CACHE::finish_packet(const response_type& packet)
 
   // MSHR holds the most updated information about this request
   fill_type::returned_value finished_value{packet.data, packet.pf_metadata};
-  mshr_entry->data_promise = champsim::waitable{finished_value, current_time + (warmup ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
+  mshr_entry->data_promise = champsim::waitable{finished_value, current_time + (is_warmup() ? champsim::chrono::clock::duration{} : FILL_LATENCY)};
   if constexpr (champsim::debug_print) {
     fmt::print("[{}_MSHR] finish_packet instr_id: {} address: {} data: {} type: {} current: {}\n", this->NAME, mshr_entry->instr_id, mshr_entry->address,
                mshr_entry->data_promise->data, access_type_names.at(champsim::to_underlying(mshr_entry->type)), current_time.time_since_epoch() / clock_period);
@@ -592,12 +615,13 @@ void CACHE::finish_packet(const response_type& packet)
 
 void CACHE::finish_translation(const response_type& packet)
 {
-  auto matches_vpage = [page_num = champsim::page_number{packet.v_address}](const auto& entry) {
-    return (champsim::page_number{entry.v_address} == page_num) && !entry.is_translated;
+  // A translation answers the entries waiting on that page in that address space.
+  auto matches_vpage = [page_num = champsim::page_number{packet.v_address}, answered = packet.origin](const auto& entry) {
+    return (champsim::page_number{entry.v_address} == page_num) && !entry.is_translated && (!answered.has_producer() || entry.origin.asid() == answered.asid());
   };
   // A physically-indexed tag check cannot begin until translation resolves the
   // physical set index, so time it from translation completion, not admission.
-  const auto tag_check_ready = current_time + (warmup ? champsim::chrono::clock::duration{} : HIT_LATENCY);
+  const auto tag_check_ready = current_time + (is_warmup() ? champsim::chrono::clock::duration{} : HIT_LATENCY);
   auto mark_translated = [p_page = champsim::page_number{packet.data}, tag_check_ready, this](auto& entry) {
     [[maybe_unused]] auto old_address = entry.address;
     entry.address = champsim::address{champsim::splice(p_page, champsim::page_offset{entry.v_address})}; // translated address
@@ -631,10 +655,8 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
       std::exit(-1);
     }
     request_type fwd_pkt;
-    fwd_pkt.asid[0] = q_entry.asid[0];
-    fwd_pkt.asid[1] = q_entry.asid[1];
+    fwd_pkt.origin = q_entry.origin;
     fwd_pkt.type = access_type::LOAD;
-    fwd_pkt.cpu = q_entry.cpu;
 
     fwd_pkt.address = q_entry.address;
     fwd_pkt.v_address = q_entry.v_address;
@@ -644,6 +666,7 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
 
     fwd_pkt.instr_depend_on_me = q_entry.instr_depend_on_me;
     fwd_pkt.is_translated = true;
+    fwd_pkt.virtual_key = true; // the address asked about is virtual: it names a page only within its address space
 
     q_entry.translate_issued = lower_translate->add_rq(fwd_pkt);
     if constexpr (champsim::debug_print) {
@@ -801,13 +824,13 @@ void CACHE::impl_initialize_replacement() const
   std::for_each(repl_module_pimpl.begin(), repl_module_pimpl.end(), [](const auto repl) { repl->initialize_replacement(); });
 }
 
-long CACHE::impl_find_victim(uint32_t triggering_cpu, uint64_t instr_id, long set, const BLOCK* current_set, champsim::address ip, champsim::address full_addr,
+long CACHE::impl_find_victim(champsim::origin origin, uint64_t instr_id, long set, const BLOCK* current_set, champsim::address ip, champsim::address full_addr,
                              access_type type) const
 {
   long victim = -1;
 
   std::for_each(repl_module_pimpl.begin(), repl_module_pimpl.end(), [&](const auto repl) {
-    long temp_victim = repl->find_victim(triggering_cpu, instr_id, set, current_set, ip, full_addr, type);
+    long temp_victim = repl->find_victim(origin, instr_id, set, current_set, ip, full_addr, type);
     if (temp_victim != -1)
       victim = temp_victim;
   });
@@ -816,18 +839,18 @@ long CACHE::impl_find_victim(uint32_t triggering_cpu, uint64_t instr_id, long se
   return (victim);
 }
 
-void CACHE::impl_update_replacement_state(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip,
+void CACHE::impl_update_replacement_state(champsim::origin origin, long set, long way, champsim::address full_addr, champsim::address ip,
                                           champsim::address victim_addr, access_type type, bool hit) const
 {
   std::for_each(repl_module_pimpl.begin(), repl_module_pimpl.end(),
-                [&](const auto repl) { repl->update_replacement_state(triggering_cpu, set, way, full_addr, ip, victim_addr, type, hit); });
+                [&](const auto repl) { repl->update_replacement_state(origin, set, way, full_addr, ip, victim_addr, type, hit); });
 }
 
-void CACHE::impl_replacement_cache_fill(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip,
+void CACHE::impl_replacement_cache_fill(champsim::origin origin, long set, long way, champsim::address full_addr, champsim::address ip,
                                         champsim::address victim_addr, access_type type) const
 {
   std::for_each(repl_module_pimpl.begin(), repl_module_pimpl.end(),
-                [&](const auto repl) { repl->replacement_cache_fill(triggering_cpu, set, way, full_addr, ip, victim_addr, type); });
+                [&](const auto repl) { repl->replacement_cache_fill(origin, set, way, full_addr, ip, victim_addr, type); });
 }
 
 void CACHE::impl_replacement_final_stats() const
@@ -841,55 +864,19 @@ void CACHE::initialize()
   impl_initialize_replacement();
 }
 
-void CACHE::begin_phase()
+void CACHE::begin_phase(bool /*warmup*/)
 {
-  stats_type new_roi_stats;
   stats_type new_sim_stats;
-
-  new_roi_stats.name = NAME;
   new_sim_stats.name = NAME;
-
-  roi_stats = new_roi_stats;
   sim_stats = new_sim_stats;
 
   for (auto* ul : upper_levels) {
-    channel_type::stats_type ul_new_roi_stats;
     channel_type::stats_type ul_new_sim_stats;
-    ul->get_roi_stats() = ul_new_roi_stats;
     ul->get_sim_stats() = ul_new_sim_stats;
   }
 }
 
-void CACHE::end_phase(unsigned finished_cpu)
-{
-  finished_cpu = finished_cpu;
-  roi_stats.total_miss_latency_cycles = sim_stats.total_miss_latency_cycles;
-
-  roi_stats.hits = sim_stats.hits;
-  roi_stats.misses = sim_stats.misses;
-  roi_stats.miss_merge = sim_stats.miss_merge;
-  roi_stats.fill = sim_stats.fill;
-
-  roi_stats.pf_requested = sim_stats.pf_requested;
-  roi_stats.pf_issued = sim_stats.pf_issued;
-  roi_stats.pf_useful = sim_stats.pf_useful;
-  roi_stats.pf_useless = sim_stats.pf_useless;
-  roi_stats.pf_fill = sim_stats.pf_fill;
-
-  for (auto* ul : upper_levels) {
-    ul->get_roi_stats().RQ_ACCESS = ul->get_sim_stats().RQ_ACCESS;
-    ul->get_roi_stats().RQ_FULL = ul->get_sim_stats().RQ_FULL;
-    ul->get_roi_stats().RQ_TO_CACHE = ul->get_sim_stats().RQ_TO_CACHE;
-
-    ul->get_roi_stats().PQ_ACCESS = ul->get_sim_stats().PQ_ACCESS;
-    ul->get_roi_stats().PQ_FULL = ul->get_sim_stats().PQ_FULL;
-    ul->get_roi_stats().PQ_TO_CACHE = ul->get_sim_stats().PQ_TO_CACHE;
-
-    ul->get_roi_stats().WQ_ACCESS = ul->get_sim_stats().WQ_ACCESS;
-    ul->get_roi_stats().WQ_FULL = ul->get_sim_stats().WQ_FULL;
-    ul->get_roi_stats().WQ_TO_CACHE = ul->get_sim_stats().WQ_TO_CACHE;
-  }
-}
+void CACHE::end_phase(champsim::stat_report& out) { format_stats(sim_stats, out); }
 
 void CACHE::end_simulation()
 {
@@ -934,5 +921,103 @@ void CACHE::print_deadlock()
   }
 }
 // LCOV_EXCL_STOP
+
+void champsim::modules::cache_module::format_stats(const stats_type& stats, champsim::stat_report& out)
+{
+  using hits_value_type = typename decltype(stats.hits)::value_type;
+  using misses_value_type = typename decltype(stats.misses)::value_type;
+  using miss_merge_value_type = typename decltype(stats.miss_merge)::value_type;
+  using fill_value_type = typename decltype(stats.fill)::value_type;
+
+  // build a vector of all existing cpus, once for both outputs
+  std::vector<std::size_t> cpus;
+  auto stat_keys = {stats.hits.get_keys(), stats.misses.get_keys(), stats.miss_merge.get_keys(), stats.fill.get_keys()};
+  for (auto keys : stat_keys) {
+    std::transform(std::begin(keys), std::end(keys), std::back_inserter(cpus), [](auto val) { return val.second; });
+  }
+  std::sort(std::begin(cpus), std::end(cpus));
+  auto uniq_end = std::unique(std::begin(cpus), std::end(cpus));
+  cpus.erase(uniq_end, std::end(cpus));
+
+  // The plaintext rows want every (type, cpu) key present, so they read mutable copies. The JSON
+  // below reads the originals through value_or and must not see the allocated keys.
+  auto hits = stats.hits;
+  auto misses = stats.misses;
+  auto miss_merge = stats.miss_merge;
+  auto fill = stats.fill;
+
+  for (const auto type : {access_type::LOAD, access_type::RFO, access_type::PREFETCH, access_type::WRITE, access_type::TRANSLATION}) {
+    for (auto cpu : cpus) {
+      hits.allocate(std::pair{type, cpu});
+      misses.allocate(std::pair{type, cpu});
+      miss_merge.allocate(std::pair{type, cpu});
+      fill.allocate(std::pair{type, cpu});
+    }
+  }
+
+  for (auto cpu : cpus) {
+    hits_value_type total_hits = 0;
+    misses_value_type total_misses = 0;
+    miss_merge_value_type total_miss_merge = 0;
+    fill_value_type total_fill = 0;
+    for (const auto type : {access_type::LOAD, access_type::RFO, access_type::PREFETCH, access_type::WRITE, access_type::TRANSLATION}) {
+      total_hits += hits.value_or(std::pair{type, cpu}, hits_value_type{});
+      total_misses += misses.value_or(std::pair{type, cpu}, misses_value_type{});
+      total_miss_merge += miss_merge.value_or(std::pair{type, cpu}, miss_merge_value_type{});
+      total_fill += fill.value_or(std::pair{type, cpu}, miss_merge_value_type{});
+    }
+
+    fmt::format_string<std::string_view, std::string_view, int, int, int> hitmiss_fmtstr{
+        "cpu{}->{} {:<12s} ACCESS: {:10d} HIT: {:10d} MISS: {:10d} MISS_MERGE: {:10d}"};
+    out.line(fmt::format(hitmiss_fmtstr, cpu, stats.name, "TOTAL", total_hits + total_misses, total_hits, total_misses, total_miss_merge));
+    for (const auto type : {access_type::LOAD, access_type::RFO, access_type::PREFETCH, access_type::WRITE, access_type::TRANSLATION}) {
+      out.line(fmt::format(hitmiss_fmtstr, cpu, stats.name, access_type_names.at(champsim::to_underlying(type)),
+                           hits.value_or(std::pair{type, cpu}, hits_value_type{}) + misses.value_or(std::pair{type, cpu}, misses_value_type{}),
+                           hits.value_or(std::pair{type, cpu}, hits_value_type{}), misses.value_or(std::pair{type, cpu}, misses_value_type{}),
+                           miss_merge.value_or(std::pair{type, cpu}, miss_merge_value_type{})));
+    }
+
+    out.line(fmt::format("cpu{}->{} PREFETCH REQUESTED: {:10} ISSUED: {:10} USEFUL: {:10} USELESS: {:10}", cpu, stats.name, stats.pf_requested, stats.pf_issued,
+                         stats.pf_useful, stats.pf_useless));
+
+    uint64_t total_downstream_demands = total_fill - fill.value_or(std::pair{access_type::PREFETCH, cpu}, fill_value_type{});
+    out.line(fmt::format("cpu{}->{} AVERAGE MISS LATENCY: {} cycles", cpu, stats.name,
+                         champsim::print_ratio(stats.total_miss_latency_cycles, total_downstream_demands)));
+  }
+
+  auto num_consumers = champsim::modules::ModuleBuilder::globals().get_parameter<std::size_t>("num_consumers", true, std::size_t{1});
+  if (!std::empty(cpus)) {
+    num_consumers = std::max(num_consumers, cpus.back() + 1);
+  }
+
+  auto b = out.json();
+  b.add("prefetch requested", stats.pf_requested)
+      .add("prefetch issued", stats.pf_issued)
+      .add("useful prefetch", stats.pf_useful)
+      .add("useless prefetch", stats.pf_useless);
+
+  uint64_t total_downstream_demands = stats.fill.total();
+  for (auto cpu : cpus)
+    total_downstream_demands -= stats.fill.value_or(std::pair{access_type::PREFETCH, cpu}, fill_value_type{});
+
+  b.add("miss latency", std::ceil(stats.total_miss_latency_cycles) / std::ceil(total_downstream_demands));
+
+  for (const auto type : {access_type::LOAD, access_type::RFO, access_type::PREFETCH, access_type::WRITE, access_type::TRANSLATION}) {
+    std::vector<hits_value_type> hit_vec;
+    std::vector<misses_value_type> miss_vec;
+    std::vector<miss_merge_value_type> miss_merge_vec;
+
+    // One entry per consumer, at the consumer's index: a cache only one core reaches still reports
+    // a place for each of them.
+    for (std::size_t cpu = 0; cpu < num_consumers; ++cpu) {
+      hit_vec.push_back(stats.hits.value_or(std::pair{type, cpu}, hits_value_type{}));
+      miss_vec.push_back(stats.misses.value_or(std::pair{type, cpu}, misses_value_type{}));
+      miss_merge_vec.push_back(stats.miss_merge.value_or(std::pair{type, cpu}, miss_merge_value_type{}));
+    }
+
+    auto sub = b.group(std::string{access_type_names.at(champsim::to_underlying(type))});
+    sub.add("hit", hit_vec).add("miss", miss_vec).add("miss_merge", miss_merge_vec);
+  }
+}
 
 champsim::modules::cache_module::register_module<CACHE> default_cache_module("DEFAULT_CACHE");

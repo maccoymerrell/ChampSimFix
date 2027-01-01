@@ -25,6 +25,7 @@
 #include <type_traits>
 
 #include "instruction.h"
+#include "origin.h"
 #include "util/detect.h"
 
 namespace champsim
@@ -80,7 +81,7 @@ class bulk_tracereader
   static_assert(std::is_trivial_v<T>);
   static_assert(std::is_standard_layout_v<T>);
 
-  uint8_t cpu;
+  champsim::origin origin_;
   bool eof_ = false;
   F trace_file;
 
@@ -91,8 +92,8 @@ class bulk_tracereader
 public:
   ooo_model_instr operator()();
 
-  bulk_tracereader(uint8_t cpu_idx, std::string tf) : cpu(cpu_idx), trace_file(tf) {}
-  bulk_tracereader(uint8_t cpu_idx, F&& file) : cpu(cpu_idx), trace_file(std::move(file)) {}
+  bulk_tracereader(champsim::origin origin, std::string tf) : origin_(origin), trace_file(tf) {}
+  bulk_tracereader(champsim::origin origin, F&& file) : origin_(origin), trace_file(std::move(file)) {}
 
   [[nodiscard]] bool eof() const { return trace_file.eof() && std::size(instr_buffer) <= refresh_thresh; }
 };
@@ -126,7 +127,7 @@ ooo_model_instr bulk_tracereader<T, F>::operator()()
     // Inflate trace format into core model instructions
     auto begin = std::begin(trace_read_buf);
     auto end = std::next(begin, bytes_read / sizeof(T));
-    std::transform(begin, end, std::back_inserter(instr_buffer), [cpu = this->cpu](T t) { return ooo_model_instr{cpu, t}; });
+    std::transform(begin, end, std::back_inserter(instr_buffer), [origin = this->origin_](T t) { return ooo_model_instr{origin, t}; });
 
     // Set branch targets
     set_branch_targets(std::begin(instr_buffer), std::end(instr_buffer));
@@ -141,6 +142,6 @@ ooo_model_instr bulk_tracereader<T, F>::operator()()
 std::string get_fptr_cmd(std::string_view fname);
 } // namespace champsim
 
-champsim::tracereader get_tracereader(const std::string& fname, uint8_t cpu, bool is_cloudsuite, bool repeat);
+champsim::tracereader get_tracereader(const std::string& fname, champsim::origin origin, bool is_cloudsuite, bool repeat);
 
 #endif

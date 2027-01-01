@@ -26,7 +26,9 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <typeindex>
+#include <utility>
 #include <vector>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -40,8 +42,13 @@
 #include "core_stats.h"
 #include "dram_stats.h"
 #include "instruction.h"
+#include "module_lifecycle.h"
 #include "operable.h"
 #include "packet.h"
+#include "packet_consumer.h"
+#include "packet_producer.h"
+#include "phase_info.h"
+#include "stat_report.h"
 #include "util/type_traits.h"
 
 // class CACHE;
@@ -102,6 +109,10 @@ private:
   std::string module_name = "";
   std::string model = "";
   std::any parent = nullptr;
+  // The environment that should be told about this instance when it is
+  // created (nested-instance enrollment). Set only on submodule builders —
+  // top-level children are registered by the environment itself.
+  environment_module* owner_ = nullptr;
 
   template <typename T>
   void set_parent(T* new_parent)
@@ -184,7 +195,7 @@ public:
    * Process-wide fall-through builder. Any ``get_parameter`` call that
    * misses the local builder consults this one before failing/returning
    * the default. Use it for system-wide settings (block_size, page_size,
-   * etc.) that every module should be able to read without
+   * num_consumers, etc.) that every module should be able to read without
    * requiring the environment to inject them everywhere.
    */
   static ModuleBuilder& globals()
@@ -195,7 +206,8 @@ public:
 
   /**
    * Conversions get_parameter may apply when a stored value is not of the requested type, keyed by
-   * the requested type. A converter returns an empty any for a value it does not handle.
+   * the requested type. A converter returns an empty any for a value it does not handle. Interfaces
+   * register one so a list of their modules can be read as a list of module_lifecycle pointers.
    */
   using any_converter = std::function<std::any(const std::any&)>;
   static std::map<std::type_index, std::vector<any_converter>>& any_converters()
@@ -429,6 +441,27 @@ public:
     return it != submodules_.end() && !it->second.empty();
   }
 
+  // ---- Nested-instance enrollment ----
+
+  // Recursively mark every submodule builder (but not this builder) as owned
+  // by the given environment. Instances created from owned builders announce
+  // themselves via environment_module::enroll_nested_instance, which is how
+  // submodule-created modules (instruction producers, prefetchers, ...) become
+  // visible to the environment's views — and, when operable, get ticked
+  // automatically by the orchestrator.
+  ModuleBuilder& set_owner_of_submodules(environment_module* env)
+  {
+    for (auto& [iface, subs] : submodules_) {
+      for (auto& sub : subs) {
+        sub.owner_ = env;
+        sub.set_owner_of_submodules(env);
+      }
+    }
+    return *this;
+  }
+
+  environment_module* get_owner() const { return owner_; }
+
   // The interfaces of declared submodules that nothing asked for through get_submodules(), on this
   // builder or any builder beneath it, each as "<owner name>: <interface>". A module only builds the
   // submodules it asks for, so these were declared and then silently not built.
@@ -476,13 +509,39 @@ public:
 class interface_registry
 {
 public:
+  // Per-instance metadata: model name (e.g. "DEFAULT_CACHE") and instance NAME (e.g. "cpu0_L1D").
+  struct instance_id {
+    std::string model;
+    std::string name;
+  };
+
   struct interface_info {
     std::function<std::any(ModuleBuilder, std::any)> create;
     std::function<std::any(const std::vector<std::any>&)> make_vector;
-    // Returns operable* from a typed any, or nullptr if the interface is not operable
+    // Returns operable* from a typed any via a per-instance dynamic_cast, or
+    // nullptr if that specific instance does not inherit operable.
     std::function<champsim::operable*(const std::any&)> to_operable;
+    // Returns packet_consumer* from a typed any, or nullptr if the interface doesn't inherit packet_consumer
+    std::function<packet_consumer*(const std::any&)> to_packet_consumer;
+    // Returns module_lifecycle* from a typed any, or nullptr if the impl doesn't inherit module_lifecycle
+    std::function<champsim::module_lifecycle*(const std::any&)> to_module_lifecycle;
+    // Returns the registered model name and the instance NAME for an instance any.
+    std::function<instance_id(const std::any&)> identify;
+    // True when the named model's implementation class is a packet_consumer
+    // / packet_producer. Recorded at register_module time (statically, via
+    // is_base_of), so environments can count consumers and producers from a
+    // config before constructing any module.
+    std::function<bool(const std::string&)> model_is_consumer;
+    std::function<bool(const std::string&)> model_is_producer;
+    // Per-instance dynamic_cast to the packet_producer mixin (matching
+    // to_packet_consumer): any model of any interface may be a producer.
+    std::function<packet_producer*(const std::any&)> to_packet_producer;
     // Creates a typed null pointer wrapped in std::any
     std::function<std::any()> make_null_pointer;
+    // Human-readable display name for the interface (e.g. "cores", "caches") -- a general
+    // label for logging, summaries, and diagnostics. Empty means callers fall back to the
+    // interface name.
+    std::string display_name;
   };
 
 private:
@@ -490,6 +549,22 @@ private:
   {
     static std::map<std::string, interface_info> r;
     return r;
+  }
+
+  // Return a data member of the named interface's info, or a default-constructed
+  // value (empty function) if the interface is unknown.
+  template <typename T>
+  static T get_member(const std::string& interface_name, T interface_info::*member)
+  {
+    auto it = registry().find(interface_name);
+    return it == registry().end() ? T{} : it->second.*member;
+  }
+
+  // Invoke a bool(model_name) predicate member; false if the interface or member is absent.
+  static bool model_trait(const std::string& interface_name, const std::string& model_name, std::function<bool(const std::string&)> interface_info::*member)
+  {
+    auto it = registry().find(interface_name);
+    return it != registry().end() && (it->second.*member) && (it->second.*member)(model_name);
   }
 
 public:
@@ -500,6 +575,15 @@ public:
       exit(-1);
     }
     registry()[name] = std::move(info);
+  }
+
+  static bool model_is_producer(const std::string& interface_name, const std::string& model_name)
+  {
+    return model_trait(interface_name, model_name, &interface_info::model_is_producer);
+  }
+  static bool model_is_consumer(const std::string& interface_name, const std::string& model_name)
+  {
+    return model_trait(interface_name, model_name, &interface_info::model_is_consumer);
   }
 
   static std::any create(const std::string& interface_name, ModuleBuilder builder, std::any parent)
@@ -527,10 +611,28 @@ public:
   // Get the to_operable converter for an interface, or nullptr if not operable
   static std::function<champsim::operable*(const std::any&)> get_to_operable(const std::string& interface_name)
   {
+    return get_member(interface_name, &interface_info::to_operable);
+  }
+  static std::function<packet_producer*(const std::any&)> get_to_packet_producer(const std::string& interface_name)
+  {
+    return get_member(interface_name, &interface_info::to_packet_producer);
+  }
+  static std::function<packet_consumer*(const std::any&)> get_to_packet_consumer(const std::string& interface_name)
+  {
+    return get_member(interface_name, &interface_info::to_packet_consumer);
+  }
+  static std::function<champsim::module_lifecycle*(const std::any&)> get_to_module_lifecycle(const std::string& interface_name)
+  {
+    return get_member(interface_name, &interface_info::to_module_lifecycle);
+  }
+
+  // Read instance metadata (model + name) for an instance any belonging to a known interface.
+  static instance_id identify(const std::string& interface_name, const std::any& instance)
+  {
     auto it = registry().find(interface_name);
-    if (it == registry().end())
-      return nullptr;
-    return it->second.to_operable;
+    if (it == registry().end() || !it->second.identify)
+      return {};
+    return it->second.identify(instance);
   }
 
   // Create a typed null pointer for the given interface
@@ -543,6 +645,19 @@ public:
     }
     return it->second.make_null_pointer();
   }
+
+  // Get all registered interface names
+  static std::vector<std::string> get_interface_names()
+  {
+    std::vector<std::string> names;
+    for (const auto& [name, _] : registry()) {
+      names.push_back(name);
+    }
+    return names;
+  }
+
+  // The interface's human-readable display name (see interface_info::display_name), or empty.
+  static std::string interface_display_name(const std::string& interface_name) { return get_member(interface_name, &interface_info::display_name); }
 };
 
 /**
@@ -558,6 +673,7 @@ public:
 template <typename B, typename C>
 struct module_base {
   std::string NAME;
+  std::string MODEL;
   using function_type = typename std::function<std::unique_ptr<B>(ModuleBuilder builder)>;
 
 private:
@@ -571,19 +687,42 @@ private:
     static std::map<std::string, std::vector<std::unique_ptr<B>>> map;
     return map;
   }
+  // The interface name this specialization was registered under (set by
+  // register_interface); used to label nested-instance enrollments.
+  static std::string& registered_interface_name()
+  {
+    static std::string name;
+    return name;
+  }
 
-  static void add_module(std::string name, std::function<std::unique_ptr<B>(ModuleBuilder builder)> module_constructor)
+  // Everything known about a registered model: its factory, plus the
+  // traits that must be queryable before any instance exists (a
+  // pre-construction consumer count cannot dynamic_cast what has not been
+  // constructed, so inheritance is recorded here, where the concrete type
+  // is known statically).
+  struct model_record {
+    std::function<std::unique_ptr<B>(ModuleBuilder builder)> create;
+    bool is_consumer = false;
+    bool is_producer = false;
+  };
+
+  static void add_module(std::string name, model_record record)
   {
     if (module_map().find(name) != module_map().end()) {
       fmt::print("[MODULE] ERROR: duplicate module name used: {}\n", name);
       exit(-1);
     }
-    module_map()[name] = module_constructor;
+    module_map()[name] = std::move(record);
   }
 
 public:
   // no-op bind; overridden in types that need a parent pointer (e.g. prefetcher)
   void bind(C*) {}
+
+  // Post-construction identity stamping and nested-instance enrollment; defined
+  // out-of-line below where packet_consumer / packet_producer / environment_module
+  // are complete types.
+  static void finalize_created_instance(B* instance_ptr, ModuleBuilder& builder);
 
   // create an instance of the module, which will be stored in this base-module-type's static list
   // parent is set on the builder before validation and construction
@@ -599,12 +738,15 @@ public:
       exit(-1);
     }
     try {
-      B* instance_ptr = instance_map()[builder.get_name()]
-                            .emplace_back(std::any_cast<std::function<std::unique_ptr<B>(ModuleBuilder builder)>>(module_map()[builder.get_model()])(builder))
-                            .get();
+      B* instance_ptr = instance_map()[builder.get_name()].emplace_back(std::any_cast<model_record&>(module_map()[builder.get_model()]).create(builder)).get();
       // It seems sketchy for the module wrapper to be tracking these separately from the module itself, can we fix this?
       instance_ptr->NAME = builder.get_name();
-      instance_ptr->bind(builder.get_parent<C>());
+      instance_ptr->MODEL = builder.get_model();
+      // Stamp identities and enroll nested instances. Defined out-of-line below,
+      // after packet_consumer / packet_producer / environment_module are complete:
+      // clang rejects the member access into those still-incomplete types here
+      // (which GCC accepts).
+      finalize_created_instance(instance_ptr, builder);
       if (ModuleBuilder::is_dump_enabled()) {
         auto line = fmt::format("  [{}] created_module = {} (set)\n", builder.get_name(), builder.get_model());
         ModuleBuilder::append_dump_log(line);
@@ -654,6 +796,8 @@ public:
     }
   }
 
+  virtual ~module_base() = default;
+
   /**
    * Register a concrete module implementation with the module system.
    *
@@ -673,18 +817,28 @@ public:
      */
     register_module(std::string model_name)
     {
-
-      std::function<std::unique_ptr<B>(ModuleBuilder builder)> create_module([](ModuleBuilder builder) { return std::unique_ptr<B>(new D(builder)); });
-      add_module(model_name, create_module);
+      add_module(model_name, model_record{[](ModuleBuilder builder) { return std::unique_ptr<B>(new D(builder)); }, std::is_base_of_v<packet_consumer, D>,
+                                          std::is_base_of_v<packet_producer, D>});
     }
   };
+
+  // Per-instance dynamic_cast to a mixin (operable, module_lifecycle, ...): works even when
+  // only the implementation, not the interface, inherits it — e.g. a channel model that
+  // is operable while other models of the same interface are not.
+  template <typename Target>
+  static Target* to_mixin(const std::any& a)
+  {
+    return dynamic_cast<Target*>(std::any_cast<B*>(a));
+  }
 
   // Register this module_base specialization as a named interface in the interface_registry.
   // This allows the explicit environment to create modules by interface name string.
   struct register_interface {
-    register_interface(std::string interface_name)
+    register_interface(std::string interface_name, std::string display_name = "")
     {
+      registered_interface_name() = interface_name;
       interface_registry::interface_info info;
+      info.display_name = std::move(display_name);
       info.create = [interface_name](ModuleBuilder builder, std::any parent) -> std::any {
         auto module_name = builder.get_name();
         try {
@@ -703,13 +857,41 @@ public:
         }
         return vec;
       };
-      if constexpr (std::is_base_of_v<champsim::operable, B>) {
-        info.to_operable = [](const std::any& a) -> champsim::operable* {
-          return static_cast<champsim::operable*>(std::any_cast<B*>(a));
-        };
-      }
+      // A homogeneous @-reference array is stored as std::vector<B*>; let it also be read as the
+      // module_lifecycle list a phase controller's "governs" asks for.
+      ModuleBuilder::any_converters()[std::type_index{typeid(std::vector<champsim::module_lifecycle*>)}].push_back([](const std::any& stored) -> std::any {
+        const auto* typed = std::any_cast<std::vector<B*>>(&stored);
+        if (typed == nullptr)
+          return {};
+        std::vector<champsim::module_lifecycle*> lifecycles;
+        for (B* elem : *typed) {
+          auto* lifecycle = dynamic_cast<champsim::module_lifecycle*>(elem);
+          if (lifecycle == nullptr)
+            return {};
+          lifecycles.push_back(lifecycle);
+        }
+        return lifecycles;
+      });
+      info.to_operable = &to_mixin<champsim::operable>;
+      info.to_packet_consumer = &to_mixin<packet_consumer>;
+      info.to_module_lifecycle = &to_mixin<champsim::module_lifecycle>;
+      info.to_packet_producer = &to_mixin<packet_producer>;
+      info.identify = [](const std::any& a) -> interface_registry::instance_id {
+        B* ptr = std::any_cast<B*>(a);
+        if (!ptr)
+          return {};
+        return interface_registry::instance_id{ptr->MODEL, ptr->NAME};
+      };
       info.make_null_pointer = []() -> std::any {
         return static_cast<B*>(nullptr);
+      };
+      info.model_is_consumer = [](const std::string& model_name) -> bool {
+        auto it = module_map().find(model_name);
+        return it != module_map().end() && std::any_cast<const model_record&>(it->second).is_consumer;
+      };
+      info.model_is_producer = [](const std::string& model_name) -> bool {
+        auto it = module_map().find(model_name);
+        return it != module_map().end() && std::any_cast<const model_record&>(it->second).is_producer;
       };
       interface_registry::register_interface(interface_name, std::move(info));
     }
@@ -722,7 +904,7 @@ public:
  * The default implementation is O3_CPU. Branch predictors and BTBs are
  * attached to a core_module.
  */
-struct core_module : public module_base<core_module, environment_module>, public operable {
+struct core_module : public module_base<core_module, environment_module>, public operable, public packet_consumer {
   /** \cond INTERNAL */
   virtual void push_instruction(ooo_model_instr instr) = 0;
   virtual std::size_t instructions_requested() = 0;
@@ -738,12 +920,12 @@ struct core_module : public module_base<core_module, environment_module>, public
   /** Return the number of cycles simulated so far. */
   virtual uint64_t sim_cycle() const = 0;
 
-  /** The stats type returned by get_sim_stats() and get_roi_stats(). */
+  /** The stats type returned by get_sim_stats(). */
   using stats_type = cpu_stats;
-  /** Return simulation-wide statistics for this core. */
+  /** Return this phase's statistics for this core. */
   virtual stats_type get_sim_stats() const = 0;
-  /** Return region-of-interest statistics for this core. */
-  virtual stats_type get_roi_stats() const = 0;
+
+  static void format_stats(const stats_type& stats, champsim::stat_report& out);
 };
 
 /**
@@ -758,17 +940,17 @@ struct cache_module : public module_base<cache_module, environment_module>, publ
   cache_module(champsim::chrono::picoseconds clock_period_) : operable(clock_period_) {}
   virtual ~cache_module() = default;
   virtual champsim::bandwidth::maximum_type get_max_tag_bandwidth() const = 0;
-  virtual void impl_update_replacement_state(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip,
+  virtual void impl_update_replacement_state(champsim::origin origin, long set, long way, champsim::address full_addr, champsim::address ip,
                                              champsim::address victim_addr, access_type type, bool hit) const = 0;
   virtual void impl_prefetcher_branch_operate(champsim::address ip, uint8_t branch_type, champsim::address target) const = 0;
   /** \endcond */
 
-  /** The stats type returned by get_sim_stats() and get_roi_stats(). */
+  /** The stats type returned by get_sim_stats(). */
   using stats_type = cache_stats;
-  /** Return simulation-wide statistics for this cache. */
+  /** Return this phase's statistics for this cache. */
   virtual stats_type get_sim_stats() const = 0;
-  /** Return region-of-interest statistics for this cache. */
-  virtual stats_type get_roi_stats() const = 0;
+
+  static void format_stats(const stats_type& stats, champsim::stat_report& out);
 
   /** Return true if this cache uses virtual addresses for prefetching. */
   virtual bool is_virtual_prefetch() const = 0;
@@ -782,8 +964,11 @@ struct cache_module : public module_base<cache_module, environment_module>, publ
    */
   virtual bool prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata) = 0;
 
-  /** Invalidate the cache line at the given address. Returns the way index, or -1. */
-  virtual long invalidate_entry(champsim::address inval_addr) = 0;
+  /**
+   * Invalidate every cache line at the given address. A scope that names an address space narrows this to that address
+   * space's lines; a line held by physical address belongs to none and is always invalidated. Returns the first way invalidated.
+   */
+  virtual long invalidate_entry(champsim::address inval_addr, champsim::origin scope = {}) = 0;
   /** Return the current number of occupied MSHR entries. */
   virtual std::size_t get_mshr_occupancy() const = 0;
   /** Return the total MSHR capacity. */
@@ -832,14 +1017,16 @@ struct memory_controller_module : public module_base<memory_controller_module, e
   virtual ~memory_controller_module() = default;
   /** \endcond */
 
-  /** The stats type returned by get_sim_stats() and get_roi_stats(). */
+  /** The stats type returned by get_sim_stats(). */
   using stats_type = dram_stats;
   /** Return the number of DRAM channels. */
   virtual std::size_t get_num_channels() const = 0;
-  /** Return simulation-wide statistics for the given channel. */
+  /** Return this phase's statistics for the given channel. */
   virtual stats_type get_sim_stats(std::size_t channel_no) const = 0;
-  /** Return region-of-interest statistics for the given channel. */
-  virtual stats_type get_roi_stats(std::size_t channel_no) const = 0;
+
+  // One channel's statistics: plaintext lines into the report, JSON under "channel <channel_no>".
+  // The channel index is a parameter because a controller reports every channel into one report.
+  static void format_stats(const stats_type& stats, std::size_t channel_no, champsim::stat_report& out);
 
   /** Return the total DRAM size. */
   virtual champsim::data::bytes size() const = 0;
@@ -866,7 +1053,7 @@ struct channel_module : public module_base<channel_module, environment_module> {
   using request_type = champsim::request;
   using response_type = champsim::response;
   /** \endcond */
-  /** The stats type returned by get_sim_stats() and get_roi_stats(). */
+  /** The stats type returned by get_sim_stats(). */
   using stats_type = champsim::cache_queue_stats;
 
   virtual bool add_rq(const request_type& packet) = 0;
@@ -889,7 +1076,6 @@ struct channel_module : public module_base<channel_module, environment_module> {
 
   // Stats accessors
   virtual stats_type& get_sim_stats() = 0;
-  virtual stats_type& get_roi_stats() = 0;
 
   virtual ~channel_module() = default;
 };
@@ -900,8 +1086,11 @@ struct channel_module : public module_base<channel_module, environment_module> {
 struct vmem_module : public module_base<vmem_module, environment_module> {
   virtual ~vmem_module() = default;
   virtual std::size_t available_ppages() const = 0;
-  virtual std::pair<champsim::page_number, champsim::chrono::clock::duration> va_to_pa(uint32_t cpu_num, champsim::page_number vaddr) = 0;
-  virtual std::pair<champsim::address, champsim::chrono::clock::duration> get_pte_pa(uint32_t cpu_num, champsim::page_number vaddr, std::size_t level) = 0;
+  // Address spaces are keyed by the origin's producer (origin.asid()): one
+  // physical address space, many producers.
+  virtual std::pair<champsim::page_number, champsim::chrono::clock::duration> va_to_pa(champsim::origin origin, champsim::page_number vaddr) = 0;
+  virtual std::pair<champsim::address, champsim::chrono::clock::duration> get_pte_pa(champsim::origin origin, champsim::page_number vaddr,
+                                                                                     std::size_t level) = 0;
   virtual champsim::data::bits shamt(std::size_t level) const = 0;
   virtual uint64_t get_offset(champsim::address vaddr, std::size_t level) const = 0;
   virtual std::size_t get_pt_levels() const = 0;
@@ -995,6 +1184,13 @@ struct prefetcher : public module_base<prefetcher, cache_module> {
 
 private:
   friend struct module_base<prefetcher, cache_module>;
+  // The parent cache, for the framework's own prefetch_line delegation
+  // only. Modules that need parent access should capture it themselves at
+  // construction — the parent is set on the builder before the
+  // constructor runs — and store it locally:
+  //
+  //     my_pref(ModuleBuilder builder)
+  //       : cache_(builder.get_parent<champsim::modules::cache_module>()) {}
   cache_module* intern_ = nullptr;
   void bind(cache_module* parent) { intern_ = parent; }
 };
@@ -1019,7 +1215,9 @@ struct replacement : public module_base<replacement, cache_module> {
   /**
    * Called when a cache miss requires eviction.
    *
-   * \param triggering_cpu The core index that initiated this access.
+   * \param origin The provenance of the access: origin.cpu() is the
+   *        consumer (hardware context) that initiated it, origin.asid()
+   *        the address space it belongs to.
    * \param instr_id Instruction count for examining program order of requests.
    * \param set The cache set being accessed.
    * \param current_set A pointer to the beginning of the set being accessed.
@@ -1029,13 +1227,13 @@ struct replacement : public module_base<replacement, cache_module> {
    * \param type The access type (LOAD, RFO, PREFETCH, WRITE, or TRANSLATION).
    * \return The way index to evict, or the total number of ways to bypass.
    */
-  virtual long find_victim(uint32_t triggering_cpu, uint64_t instr_id, long set, const champsim::cache_block* current_set, champsim::address ip,
+  virtual long find_victim(champsim::origin origin, uint64_t instr_id, long set, const champsim::cache_block* current_set, champsim::address ip,
                            champsim::address full_addr, access_type type) = 0;
 
   /**
    * Called when a tag check completes (on both hits and misses).
    *
-   * \param triggering_cpu The core index that initiated this access.
+   * \param origin The provenance of the access (see find_victim).
    * \param set The cache set.
    * \param way The cache way.
    * \param full_addr The address of the packet.
@@ -1044,7 +1242,7 @@ struct replacement : public module_base<replacement, cache_module> {
    * \param type The access type.
    * \param hit True if the packet hit the cache.
    */
-  virtual void update_replacement_state(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip,
+  virtual void update_replacement_state(champsim::origin origin, long set, long way, champsim::address full_addr, champsim::address ip,
                                         champsim::address victim_addr, access_type type, bool hit) = 0;
 
   /**
@@ -1053,7 +1251,7 @@ struct replacement : public module_base<replacement, cache_module> {
    * This is called with the same timing as find_victim(), and is
    * additionally called when filling an invalid way.
    *
-   * \param triggering_cpu The core index that initiated this fill.
+   * \param origin The provenance of the fill (see find_victim).
    * \param set The cache set.
    * \param way The cache way.
    * \param full_addr The address of the filled block.
@@ -1061,7 +1259,7 @@ struct replacement : public module_base<replacement, cache_module> {
    * \param victim_addr The address of the evicted block (zero on hits).
    * \param type The access type.
    */
-  virtual void replacement_cache_fill(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip,
+  virtual void replacement_cache_fill(champsim::origin origin, long set, long way, champsim::address full_addr, champsim::address ip,
                                       champsim::address victim_addr, access_type type) = 0;
 
   /**
@@ -1163,6 +1361,13 @@ struct environment_module : public module_base<environment_module, environment_m
   // Special interface_type "operable" returns all operable modules across all interfaces.
   virtual std::vector<std::any> view(const std::string& interface_type) const = 0;
 
+  // Called by module_base::create_instance for instances whose builder was
+  // marked via ModuleBuilder::set_owner_of_submodules — i.e. modules
+  // constructed inside a parent module rather than by the environment.
+  // Implementations should append these to their views (after top-level
+  // modules, preserving top-level ordering). Default: ignore.
+  virtual void enroll_nested_instance(const std::string& /*interface_name*/, const std::string& /*name*/, std::any /*instance*/) {}
+
   // Typed convenience wrapper: casts the any values to T* and returns reference_wrappers.
   template <typename T>
   std::vector<std::reference_wrapper<T>> typed_view(const std::string& interface_type) const
@@ -1174,10 +1379,14 @@ struct environment_module : public module_base<environment_module, environment_m
     return result;
   }
 
-  virtual std::size_t get_num_cpus() const = 0;
-  virtual unsigned get_block_size() const = 0;
-  virtual unsigned get_page_size() const = 0;
-  virtual int get_deadlock_cycles() const = 0;
+  // Return the number of modules implementing the given interface.
+  // Example: get_num("core") returns the number of cores.
+  virtual std::size_t get_num(const std::string& interface_name) const { return view(interface_name).size(); }
+  virtual unsigned get_block_size() const { return 64; }
+  virtual unsigned get_page_size() const { return 4096; }
+  unsigned get_log2_block_size() const { return champsim::lg2(get_block_size()); }
+  unsigned get_log2_page_size() const { return champsim::lg2(get_page_size()); }
+  virtual int get_deadlock_cycles() const { return 500; }
 
   // New: allow snooping of ModuleBuilder parameters by module name
   virtual const ModuleBuilder get_builder_params(const std::string& module_name) const = 0;
@@ -1188,6 +1397,28 @@ struct environment_module : public module_base<environment_module, environment_m
 
   virtual ~environment_module() = default;
 };
+
+// Out-of-line: needs packet_consumer / packet_producer / environment_module complete.
+template <typename B, typename C>
+void module_base<B, C>::finalize_created_instance(B* instance_ptr, ModuleBuilder& builder)
+{
+  if (auto* as_consumer = dynamic_cast<packet_consumer*>(instance_ptr); as_consumer != nullptr) {
+    as_consumer->set_identity_name(builder.get_name());
+  }
+  if (auto* as_producer = dynamic_cast<packet_producer*>(instance_ptr); as_producer != nullptr) {
+    as_producer->set_identity_name(builder.get_name());
+  }
+  if (auto* as_lifecycle = dynamic_cast<champsim::module_lifecycle*>(instance_ptr); as_lifecycle != nullptr) {
+    as_lifecycle->set_stat_identity(registered_interface_name(), builder.get_model(), builder.get_name());
+  }
+  instance_ptr->bind(builder.get_parent<C>());
+  // Nested-instance enrollment: submodule builders carry the owning environment;
+  // announce the new instance so environment views (and operable auto-discovery)
+  // cover modules created inside parents.
+  if (auto* owner = builder.get_owner(); owner != nullptr) {
+    owner->enroll_nested_instance(registered_interface_name(), builder.get_name(), std::any{instance_ptr});
+  }
+}
 
 } // namespace champsim::modules
 

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -125,6 +126,7 @@ void check_module_declarations(const json& children, const std::string& where, s
 // The root keys the environment reads itself.
 void check_root(const json& config)
 {
+  const auto is_count = champsim::type_registry::is_count;
   const auto is_power_of_two = [](const json& value) {
     return champsim::type_registry::is_count(value) && champsim::is_power_of_2(value.get<uint64_t>());
   };
@@ -139,6 +141,11 @@ void check_root(const json& config)
       && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64})
           || config["page_size"].get<uint64_t>() > std::numeric_limits<unsigned>::max())) {
     malformed(where, "\"page_size\" must be a power of two, in bytes, larger than a block and below 4 GiB");
+  }
+  for (const auto* key : {"num_consumers", "num_producer_groups"}) {
+    if (config.contains(key) && (!is_count(config[key]) || config[key].get<uint64_t>() == 0)) {
+      malformed(where, fmt::format("\"{}\" must be a positive whole number", key));
+    }
   }
   if (config.contains("globals") && !config["globals"].is_object()) {
     malformed(where, "\"globals\" must be an object");
@@ -168,7 +175,7 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
   }
   if (val.is_array() && is_ref_array(val)) {
     std::vector<std::any> refs;
-    std::string ref_iface;
+    std::vector<std::string> ref_ifaces;
     for (auto& elem : val) {
       auto rn = *try_parse_ref(elem.get<std::string>());
       auto mit = modules_by_name.find(rn);
@@ -176,17 +183,31 @@ void add_param(ModuleBuilder& builder, const std::string& key, const json& val, 
         fmt::print("[ENVIRONMENT] ERROR: @-reference '{}' not found (in array param '{}' of '{}')\n", rn, key, mod_name);
         std::exit(-1);
       }
-      std::string curr_iface = module_interfaces.at(rn);
-      if (ref_iface.empty()) {
-        ref_iface = curr_iface;
-      } else if (curr_iface != ref_iface) {
-        fmt::print("[ENVIRONMENT] ERROR: mixed interface types in array '{}' of '{}': expected '{}', got '{}' for '{}'\n", key, mod_name, ref_iface, curr_iface,
-                   rn);
+      refs.push_back(mit->second);
+      ref_ifaces.push_back(module_interfaces.at(rn));
+    }
+    bool homogeneous = true;
+    for (const auto& iface : ref_ifaces) {
+      homogeneous = homogeneous && (iface == ref_ifaces.front());
+    }
+    if (homogeneous) {
+      builder.add_raw_parameter(key, interface_registry::make_vector(ref_ifaces.front(), refs));
+      return;
+    }
+    // Members of different interfaces are legal only when they share the module_lifecycle interface
+    // (module_lifecycle-havers, e.g. a phase controller's governed set): resolve the array under it.
+    std::vector<champsim::module_lifecycle*> module_lifecycles;
+    for (std::size_t i = 0; i < refs.size(); ++i) {
+      auto to_module_lifecycle = interface_registry::get_to_module_lifecycle(ref_ifaces[i]);
+      auto* lifecycle = to_module_lifecycle ? to_module_lifecycle(refs[i]) : nullptr;
+      if (lifecycle == nullptr) {
+        fmt::print("[ENVIRONMENT] ERROR: mixed-interface @-reference array '{}' of '{}' has a member that is not a module_lifecycle: {}\n", key, mod_name,
+                   val[i].get<std::string>());
         std::exit(-1);
       }
-      refs.push_back(mit->second);
+      module_lifecycles.push_back(lifecycle);
     }
-    builder.add_raw_parameter(key, interface_registry::make_vector(ref_iface, refs));
+    builder.add_raw_parameter(key, std::any{module_lifecycles});
     return;
   }
 
@@ -264,6 +285,41 @@ champsim::environment::environment(ModuleBuilder builder)
 
   auto& children = config["children"];
 
+  // Pre-construction: count consumers/producers to publish as globals before any module
+  // builds — per-consumer tables (ship/drrip) size off num_consumers, so it must be exact
+  // (same space assign_identities enumerates). Consumer-ness is a per-(module,model) trait;
+  // configs may override via a root "num_consumers" key.
+  std::size_t num_consumers = 0;
+  std::size_t num_producers = 0;
+  std::size_t num_producer_groups = 0;
+  std::set<std::string> producer_group_labels_seen;
+  std::function<void(const json&)> count_identities = [&](const json& node) {
+    const auto module_key = node.value("module", "");
+    const auto model_key = node.value("model", "");
+    if (modules::interface_registry::model_is_producer(module_key, model_key)) {
+      ++num_producers;
+      // Labeled producers share one id per distinct "producer_group" label; unlabeled get their own.
+      const auto label_it = node.find("producer_group");
+      const auto label = label_it == node.end() ? std::string{} : label_it->is_string() ? label_it->get<std::string>() : label_it->dump();
+      if (label.empty() || producer_group_labels_seen.insert(label).second) {
+        ++num_producer_groups;
+      }
+    }
+    if (modules::interface_registry::model_is_consumer(module_key, model_key)) {
+      ++num_consumers;
+    }
+    if (node.contains("children")) {
+      for (const auto& sub : node["children"]) {
+        count_identities(sub);
+      }
+    }
+  };
+  for (const auto& child : children) {
+    count_identities(child);
+  }
+  num_consumers = config.value("num_consumers", num_consumers);
+  num_producer_groups = config.value("num_producer_groups", num_producer_groups);
+
   // Publish system-wide globals before construction: every non-reserved top-level scalar
   // (and a root "globals" object) becomes a global visible via get_parameter fall-through.
   {
@@ -290,6 +346,9 @@ champsim::environment::environment(ModuleBuilder builder)
     // Canonical system-wide values (derived where not configured)
     g.add_parameter("block_size", block_size_);
     g.add_parameter("page_size", page_size_);
+    g.add_parameter("num_consumers", num_consumers);
+    g.add_parameter("num_producers", num_producers);
+    g.add_parameter("num_producer_groups", num_producer_groups);
   }
   // Sync cached address extents with the new globals so the hot path avoids a per-slice lookup.
   champsim::refresh_address_extents();
@@ -304,6 +363,10 @@ champsim::environment::environment(ModuleBuilder builder)
 
     populate_builder(child, as_written.at("children").at(i), mod_builder, modules_by_name_, module_interfaces_, {});
 
+    // Submodule builders self-enroll (enroll_nested_instance) so nested modules join the
+    // views; top-level module registered below, preserving declaration order.
+    mod_builder.set_owner_of_submodules(this);
+
     // Create the module via the interface registry
     std::any typed_ptr = interface_registry::create(iface, mod_builder, static_cast<environment_module*>(this));
     if (auto unbuilt = mod_builder.unrequested_submodules(); !unbuilt.empty()) {
@@ -317,12 +380,6 @@ champsim::environment::environment(ModuleBuilder builder)
     // Store in the type-indexed collection
     modules_by_type_[iface].push_back(typed_ptr);
     module_order_.emplace_back(name, iface);
-  }
-
-  // Count cores for num_cpus
-  auto it = modules_by_type_.find("core");
-  if (it != modules_by_type_.end()) {
-    num_cpus_ = it->second.size();
   }
 
   // Deadlock threshold, from the periods of the slowest and the fastest clock.
@@ -340,25 +397,69 @@ champsim::environment::environment(ModuleBuilder builder)
   }
 }
 
+// ====== Nested-instance enrollment ======
+
+void champsim::environment::enroll_nested_instance(const std::string& interface_name, const std::string& name, std::any instance)
+{
+  if (interface_name.empty()) {
+    return; // interface was never registered by name; nothing to file it under
+  }
+  if (modules_by_name_.count(name) != 0U) {
+    fmt::print("[ENVIRONMENT] ERROR: duplicate module name '{}' (nested instance collides with an existing module)\n", name);
+    std::exit(-1);
+  }
+  modules_by_name_[name] = instance;
+  module_interfaces_[name] = interface_name;
+  nested_by_type_[interface_name].push_back(instance);
+  nested_order_.emplace_back(name, interface_name);
+}
+
 // ====== Generic view function ======
 
 auto champsim::environment::view(const std::string& interface_type) const -> std::vector<std::any>
 {
-  if (interface_type == "operable") {
-    // Aggregate all operable modules in declaration order
+  // Aggregate view: converter-filtered walk of top-level modules (declaration order),
+  // then nested instances (creation order).
+  auto collect_aggregate = [this](auto&& get_converter) {
     std::vector<std::any> result;
-    for (auto& [name, iface] : module_order_) {
-      auto to_op = interface_registry::get_to_operable(iface);
-      if (to_op) {
-        auto& typed_ptr = modules_by_name_.at(name);
-        result.push_back(static_cast<champsim::operable*>(to_op(typed_ptr)));
+    for (const auto* order : {&module_order_, &nested_order_}) {
+      for (auto& [name, iface] : *order) {
+        auto converter = get_converter(iface);
+        if (converter) {
+          auto& typed_ptr = modules_by_name_.at(name);
+          // Per-instance dynamic_casts: nullptr for models not inheriting the mixin
+          // (e.g. default channel), so only genuine matches enroll.
+          if (auto* match = converter(typed_ptr)) {
+            result.push_back(match);
+          }
+        }
       }
     }
     return result;
+  };
+
+  if (interface_type == "operable") {
+    return collect_aggregate([](const std::string& iface) { return interface_registry::get_to_operable(iface); });
   }
 
-  auto it = modules_by_type_.find(interface_type);
-  if (it == modules_by_type_.end())
-    return {};
-  return it->second;
+  if (interface_type == "module_lifecycle") {
+    return collect_aggregate([](const std::string& iface) { return interface_registry::get_to_module_lifecycle(iface); });
+  }
+
+  if (interface_type == "packet_consumer") {
+    return collect_aggregate([](const std::string& iface) { return interface_registry::get_to_packet_consumer(iface); });
+  }
+
+  if (interface_type == "packet_producer") {
+    return collect_aggregate([](const std::string& iface) { return interface_registry::get_to_packet_producer(iface); });
+  }
+
+  std::vector<std::any> result;
+  if (auto it = modules_by_type_.find(interface_type); it != modules_by_type_.end()) {
+    result = it->second;
+  }
+  if (auto it = nested_by_type_.find(interface_type); it != nested_by_type_.end()) {
+    result.insert(result.end(), it->second.begin(), it->second.end());
+  }
+  return result;
 }

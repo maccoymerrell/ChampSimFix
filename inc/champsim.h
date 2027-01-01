@@ -26,8 +26,6 @@
 #include "util/bit_enum.h"
 #include "util/ratio.h"
 
-extern std::size_t NUM_CPUS;
-
 namespace champsim
 {
 struct deadlock : public std::exception {
