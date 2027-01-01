@@ -88,6 +88,53 @@ SCENARIO("A cache entry filled by a virtual key is only hit from its own address
   }
 }
 
+SCENARIO("An invalidation by address removes every entry at that address, or only those of the address space it is scoped to")
+{
+  GIVEN("A cache filled with one address from address spaces 0 and 1")
+  {
+    auto virtual_key = GENERATE(true, false);
+    auto scoped = GENERATE(true, false);
+
+    do_nothing_MRC mock_ll;
+    to_rq_MRP mock_ul;
+    CACHE uut{champsim::modules::ModuleBuilder{"t410_inval_cache", "DEFAULT_CACHE", champsim::defaults::default_l1d()}
+                  .add_parameter("mshr_size", static_cast<uint32_t>(8))
+                  .add_parameter("upper_levels", std::vector<champsim::modules::channel_module*>{&mock_ul.queues})
+                  .add_parameter("lower_level", static_cast<champsim::modules::channel_module*>(&mock_ll.queues))};
+
+    std::array<champsim::operable*, 3> elements{{&uut, &mock_ll, &mock_ul}};
+    for (auto elem : elements) {
+      elem->initialize();
+      elem->_begin_phase(false);
+    }
+    auto look_up = [&](champsim::origin::id_type asid) {
+      const auto hits_before = hits(uut);
+      REQUIRE(mock_ul.issue(lookup(asid, virtual_key)));
+      for (auto i = 0; i < 100; ++i)
+        for (auto elem : elements)
+          elem->_operate();
+      return hits(uut) > hits_before;
+    };
+    look_up(0);
+    look_up(1);
+
+    WHEN("The address is invalidated" + std::string{scoped ? " for address space 1" : ""})
+    {
+      if (scoped)
+        uut.invalidate_entry(champsim::address{0xdeadbeef}, champsim::origin{}.with_producer(1));
+      else
+        uut.invalidate_entry(champsim::address{0xdeadbeef});
+
+      THEN("Address space 1 no longer finds it") { REQUIRE_FALSE(look_up(1)); }
+      if (virtual_key && scoped) {
+        THEN("Address space 0 still finds its own entry") { REQUIRE(look_up(0)); }
+      } else {
+        THEN("Address space 0 no longer finds it either") { REQUIRE_FALSE(look_up(0)); }
+      }
+    }
+  }
+}
+
 SCENARIO("Outstanding misses for a virtual key merge only within one address space")
 {
   GIVEN("A cache whose lower level is slow")

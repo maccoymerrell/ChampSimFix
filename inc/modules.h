@@ -977,8 +977,11 @@ struct cache_module : public module_base<cache_module, environment_module>, publ
    */
   virtual bool prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata) = 0;
 
-  /** Invalidate the cache line at the given address. Returns the way index, or -1. */
-  virtual long invalidate_entry(champsim::address inval_addr) = 0;
+  /**
+   * Invalidate every cache line at the given address. A scope that names an address space narrows this to that address
+   * space's lines; a line held by physical address belongs to none and is always invalidated. Returns the first way invalidated.
+   */
+  virtual long invalidate_entry(champsim::address inval_addr, champsim::origin scope = {}) = 0;
   /** Return the current number of occupied MSHR entries. */
   virtual std::size_t get_mshr_occupancy() const = 0;
   /** Return the total MSHR capacity. */
