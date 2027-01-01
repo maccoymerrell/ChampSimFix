@@ -910,13 +910,10 @@ struct core_module : public module_base<core_module, environment_module>, public
   virtual std::size_t instructions_requested() = 0;
   core_module(champsim::chrono::picoseconds clock_period_) : operable(clock_period_) {}
   virtual ~core_module() = default;
-  virtual void quiet(bool enable) = 0;
   /** \endcond */
 
   /** Return the number of instructions simulated so far. */
   virtual uint64_t sim_instr() const = 0;
-  /** Return this core's CPU index. */
-  virtual uint8_t get_cpu_num() const = 0;
   /** Return the number of cycles simulated so far. */
   virtual uint64_t sim_cycle() const = 0;
 
@@ -926,6 +923,22 @@ struct core_module : public module_base<core_module, environment_module>, public
   virtual stats_type get_sim_stats() const = 0;
 
   static void format_stats(const stats_type& stats, champsim::stat_report& out);
+
+  // packet_consumer hooks: core_module provides CPU-specific messages.
+  uint64_t sim_progress() const override;
+  std::string producer_finish_message(const std::string& phase_name) const override;
+  std::string phase_complete_message(const std::string& phase_name) const override;
+  std::string progress_message(uint64_t total_progress, uint64_t total_cycles, double interval_rate, double cumulative_rate) const override;
+  std::string progress_unit() const override;
+
+  // Health policy for instruction consumers: progress rate (instructions
+  // per cycle) over the check window against retirement-rate floors. The
+  // thresholds belong to the consumer, which knows its own progress unit.
+  consumer_health check_health(uint64_t elapsed) override;
+  void reset_health() override;
+
+private:
+  uint64_t health_last_progress_ = 0;
 };
 
 /**
@@ -1351,6 +1364,27 @@ struct btb : public module_base<btb, core_module> {
 };
 
 /**
+ * Interface for listener modules.
+ *
+ * A listener observes named hooks (see hook.h): it attaches callbacks in its constructor and holds
+ * the returned subscriptions, so it stops being called when it goes away. Being a module buys a
+ * listener declaration in the configuration and construction with parameters, so a study's
+ * instrumentation and its knobs live in the configuration instead of in a recompile.
+ *
+ * A listener that wants phase edges or wants to publish its own per-phase statistics may inherit
+ * champsim::module_lifecycle as well; it is then a phase participant and must be governed like one.
+ */
+struct listener : public module_base<listener, environment_module> {
+  listener() = default;
+  // A listener's subscriptions hold callbacks that capture `this`, so an instance must stay put.
+  listener(const listener&) = delete;
+  listener& operator=(const listener&) = delete;
+  listener(listener&&) = delete;
+  listener& operator=(listener&&) = delete;
+  virtual ~listener() = default;
+};
+
+/**
  * Interface for the top-level environment module.
  *
  * The environment owns and constructs the entire simulation. It provides
@@ -1390,6 +1424,11 @@ struct environment_module : public module_base<environment_module, environment_m
 
   // New: allow snooping of ModuleBuilder parameters by module name
   virtual const ModuleBuilder get_builder_params(const std::string& module_name) const = 0;
+
+  // Check, after the hierarchy is built, that every module_lifecycle module is governed by exactly one
+  // phase controller (governance sets disjoint and covering). An environment calls this once it has
+  // constructed its phase controllers; it exits with a diagnostic on misconfiguration.
+  void validate_phase_governance() const;
 
   // The deadlock threshold of a system whose fastest and slowest clocks differ by the ratio
   // larger / smaller (of two frequencies, or of two periods): 500000 cycles for each whole multiple.

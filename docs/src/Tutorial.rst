@@ -335,7 +335,7 @@ To pass parameters to the prefetcher, use the object form (see
 **Verify with** ``--dump`` — add ``--dump`` to see every module's parameters and
 connections, confirming your prefetcher was constructed with the right degree::
 
-    bin/champsim --config my_config.json --dump
+    bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz
 
 .. _Tutorial_Replacement:
 
@@ -364,7 +364,7 @@ follows the same three-step pattern as the prefetcher: inherit, override, regist
     // module_base<replacement, cache_module>.  Like prefetchers, replacement
     // policies are children of a cache_module.
     //
-    // The replacement interface has four pure virtual methods:
+    // The replacement interface has five pure virtual methods:
     //   initialize_replacement()       — one-time setup
     //   find_victim(...)               — pick a way to evict
     //   update_replacement_state(...)  — called on every access (hit or miss)
@@ -395,19 +395,19 @@ follows the same three-step pattern as the prefetcher: inherit, override, regist
 
         // find_victim: Return the way index within "set" that should be evicted.
         // The cache calls this when it needs to make room for a new line.
-        long find_victim(uint32_t triggering_cpu, uint64_t instr_id, long set,
+        long find_victim(champsim::origin origin, uint64_t instr_id, long set,
             const champsim::cache_block* current_set, champsim::address ip,
             champsim::address full_addr, access_type type) override;
 
         // update_replacement_state: Called on every cache access (hit or miss).
         // We use it to update the recency timestamp.
-        void update_replacement_state(uint32_t triggering_cpu, long set, long way,
+        void update_replacement_state(champsim::origin origin, long set, long way,
             champsim::address full_addr, champsim::address ip,
             champsim::address victim_addr, access_type type, bool hit) override;
 
         // replacement_cache_fill: Called when a new line is physically written
         // into the cache.  We also update the timestamp here.
-        void replacement_cache_fill(uint32_t triggering_cpu, long set, long way,
+        void replacement_cache_fill(champsim::origin origin, long set, long way,
             champsim::address full_addr, champsim::address ip,
             champsim::address victim_addr, access_type type) override;
 
@@ -450,7 +450,7 @@ follows the same three-step pattern as the prefetcher: inherit, override, regist
     // find_victim: Scan the last_used timestamps for this set and return the
     // way with the smallest (oldest) timestamp.
     // -------------------------------------------------------------------------
-    long my_lru::find_victim(uint32_t /*triggering_cpu*/, uint64_t /*instr_id*/,
+    long my_lru::find_victim(champsim::origin /*origin*/, uint64_t /*instr_id*/,
         long set, const champsim::cache_block* /*current_set*/,
         champsim::address /*ip*/, champsim::address /*full_addr*/,
         access_type /*type*/)
@@ -471,7 +471,7 @@ follows the same three-step pattern as the prefetcher: inherit, override, regist
     // are cache maintenance operations.  Promoting a line on a writeback would
     // artificially extend its lifetime.
     // -------------------------------------------------------------------------
-    void my_lru::update_replacement_state(uint32_t /*triggering_cpu*/, long set,
+    void my_lru::update_replacement_state(champsim::origin /*origin*/, long set,
         long way, champsim::address /*full_addr*/, champsim::address /*ip*/,
         champsim::address /*victim_addr*/, access_type type, bool hit)
     {
@@ -483,7 +483,7 @@ follows the same three-step pattern as the prefetcher: inherit, override, regist
     // replacement_cache_fill: A new line was just written into set/way.
     // Mark it as recently used.
     // -------------------------------------------------------------------------
-    void my_lru::replacement_cache_fill(uint32_t /*triggering_cpu*/, long set,
+    void my_lru::replacement_cache_fill(champsim::origin /*origin*/, long set,
         long way, champsim::address /*full_addr*/, champsim::address /*ip*/,
         champsim::address /*victim_addr*/, access_type /*type*/)
     {
@@ -674,7 +674,7 @@ Querying Module Name and Model
 
 .. code-block:: cpp
 
-    // The instance name (e.g. "cpu0_L2C_prefetcher"):
+    // The instance name (e.g. "cpu0_L2C_prefetcher"; "cpu0_L2C.my_stride" from a legacy config):
     std::string name = builder.get_name();
 
     // The model name (e.g. "my_stride"):
@@ -689,7 +689,7 @@ Part 5: Debugging Module Construction
 Use ``--dump`` to see every module that was constructed, its parameters, and its
 connections::
 
-    bin/champsim --config my_config.json --dump
+    bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz
 
 Example output:
 
@@ -698,6 +698,10 @@ Example output:
     [cpu0_L2C_prefetcher] degree = 4 (set)
     [cpu0_L2C_prefetcher] created_module = my_stride (set)
     [cpu0_L2C_replacement] created_module = lru (set)
+
+The names are the ones an explicit config gives its modules.  The legacy format
+names a submodule after its owner and its model: ``[cpu0_L2C.my_stride]`` and
+``[cpu0_L2C.lru]``.
 
 This is invaluable for verifying that:
 
@@ -813,12 +817,16 @@ An interface with no consumer does nothing.  The cache needs to construct the
 indexer submodule from its builder and consult it on every set lookup.  Two
 surgical edits to ``CACHE`` are required.
 
-First, in ``inc/cache.h``, store an indexer pointer and populate it in the
+First, in ``inc/cache.h``, include the interface header, store an indexer
+pointer and populate it in the
 cache constructor from the builder's submodules.  We treat the indexer as a
 *required* submodule: every cache must declare at least one ``cache_indexer``
 child in its JSON config.
 
 .. code-block:: cpp
+
+    // At the top of inc/cache.h, with the other includes:
+    #include "cache_indexer.h"
 
     // In the CACHE class body, alongside pref_module_pimpl / repl_module_pimpl:
     champsim::modules::cache_indexer* indexer_module_pimpl = nullptr;
@@ -855,9 +863,15 @@ Step 4: Write Implementations
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Implementations live under ``indexer/<model_name>/`` so the Makefile can discover
-them.  (Add ``indexer`` to the ``find`` list in the Makefile's
-``module_sources`` line alongside ``branch btb prefetcher replacement`` — the
-build system rules follow the same pattern as the other module directories.)
+them.  Add ``indexer`` to the ``find`` list in the Makefile's
+``module_sources`` line alongside ``branch btb prefetcher replacement``, and
+add a pair of rules for the new directory beside those of the other module
+directories (each recipe line begins with a tab)::
+
+    $(OBJ_ROOT)/indexer/%.o: indexer/%.cc $(module_options) | $$(dir $$@)
+            $(obj_recipe)
+    $(DEP_ROOT)/indexer/%.d: indexer/%.cc $(module_options) | $$(dir $$@)
+            $(dep_recipe)
 
 The default bit-slice, made explicit (``indexer/bit_slice/bit_slice.h``):
 
@@ -911,7 +925,29 @@ The default bit-slice, made explicit (``indexer/bit_slice/bit_slice.h``):
     }
 
 A one-line XOR-folding hash that reduces conflict misses on power-of-two strides
-(``indexer/xor_hash/xor_hash.cc``):
+(``indexer/xor_hash/xor_hash.h``):
+
+.. code-block:: cpp
+    :linenos:
+
+    #ifndef XOR_HASH_INDEXER_H
+    #define XOR_HASH_INDEXER_H
+
+    #include "cache_indexer.h"
+    #include "champsim.h"
+
+    struct xor_hash : public champsim::modules::cache_indexer {
+      long num_sets;
+      std::size_t index_bits;
+      champsim::data::bits offset_bits;
+
+      xor_hash(champsim::modules::ModuleBuilder builder);
+      long compute_set_index(champsim::address addr) override;
+    };
+
+    #endif
+
+``indexer/xor_hash/xor_hash.cc``:
 
 .. code-block:: cpp
     :linenos:
@@ -969,14 +1005,17 @@ the prefetcher and replacement submodules::
       ]
     }
 
-Run ``bin/champsim --config my_config.json --dump`` and confirm the line::
+Run ``bin/champsim --config my_config.json --dump -i 1000 trace.champsimtrace.xz``
+and confirm the line::
 
     [llc_idx] created_module = xor_hash (set)
 
 appears before the cache itself is constructed.  If the ``cache_indexer``
 child is omitted from the config, ``get_submodules("cache_indexer")`` exits
 with a ``required submodules of interface cache_indexer not found`` error,
-making the missing wiring impossible to overlook.
+making the missing wiring impossible to overlook.  The legacy configuration
+format has no place to declare a ``cache_indexer`` child, so with the indexer
+required every legacy configuration stops with this error.
 
 Summary
 ^^^^^^^^^^
@@ -1024,7 +1063,7 @@ hooks (e.g. ``void CACHE::prefetcher_initialize()``), here is how to update them
 
 5. **Add a registration line** in your ``.cc`` file::
 
-       champsim::modules::prefetcher::register_module<my_pref>("my_pref");
+       champsim::modules::prefetcher::register_module<my_pref> my_pref_reg("my_pref");
 
 6. **Remove the** ``__legacy__`` **file** if one exists in your module directory.
 
@@ -1044,7 +1083,7 @@ Example diff for a prefetcher::
         uint32_t prefetcher_cache_operate(champsim::address addr, champsim::address ip, ...) override { ... }
         // ... all other pure virtuals stubbed or implemented
     };
-    champsim::modules::prefetcher::register_module<my_pref>("my_pref");
+    champsim::modules::prefetcher::register_module<my_pref> my_pref_reg("my_pref");
 
 .. _Tutorial_Modernization:
 
@@ -1214,7 +1253,7 @@ Every time you change a config parameter, confirm it took effect:
 
 .. code-block:: bash
 
-    bin/champsim --config redwood_cove.json --dump | less
+    bin/champsim --config redwood_cove.json --dump -i 1000 trace.champsimtrace.xz | less
 
 Look for ``(default)`` tags — those indicate a parameter you thought you set
 but didn't (common after renames or typos).

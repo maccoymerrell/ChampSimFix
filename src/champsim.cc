@@ -18,20 +18,19 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <numeric>
 #include <utility>
 #include <vector>
-#include <fmt/chrono.h>
 #include <fmt/core.h>
 
-#include "event_listeners.h"
 #include "identity_registry.h"
 #include "modules.h"
-#include "ooo_cpu.h"
 #include "operable.h"
+#include "phase_controller.h"
 #include "phase_info.h"
-#include "tracereader.h"
 
 const auto start_time = std::chrono::steady_clock::now();
 
@@ -39,160 +38,21 @@ std::chrono::seconds elapsed_time() { return std::chrono::duration_cast<std::chr
 
 namespace champsim
 {
-long do_cycle(std::vector<std::reference_wrapper<champsim::operable>> operables, std::vector<std::reference_wrapper<champsim::modules::core_module>>& cores,
-              std::vector<tracereader>& traces, std::vector<std::size_t> trace_index, champsim::chrono::clock& global_clock)
+
+// Sort a per-cycle copy (not in place) and operate all operables, so ties are always broken from the declared order.
+long do_cycle(std::vector<std::reference_wrapper<champsim::operable>>& operables, champsim::chrono::clock& global_clock)
 {
-  std::sort(std::begin(operables), std::end(operables),
+  auto sorted = operables;
+  std::sort(std::begin(sorted), std::end(sorted),
             [](const champsim::operable& lhs, const champsim::operable& rhs) { return lhs.current_time < rhs.current_time; });
 
   // Operate
   long progress{0};
-  for (champsim::operable& op : operables) {
+  for (champsim::operable& op : sorted) {
     progress += op.operate_on(global_clock);
   }
 
-  // Read from trace
-  for (champsim::modules::core_module& cpu : cores) {
-    auto& trace = traces.at(trace_index.at(cpu.get_cpu_num()));
-    for (auto pkt_count = cpu.instructions_requested(); !trace.eof() && pkt_count > 0; --pkt_count) {
-      cpu.push_instruction(trace());
-    }
-  }
-
   return progress;
-}
-
-phase_stats do_phase(const phase_info& phase, modules::environment_module& env, std::vector<tracereader>& traces, champsim::chrono::clock& global_clock)
-{
-  // Cache typed views once — these never change during simulation
-  auto operables = env.typed_view<champsim::operable>("operable");
-  auto cores = env.typed_view<champsim::modules::core_module>("core");
-
-  auto [phase_name, is_warmup, length, trace_index, trace_names] = phase;
-
-  // Initialize phase
-  for (champsim::operable& op : operables) {
-    op._begin_phase(is_warmup);
-  }
-
-  auto end_phase_on_modules = [&env]() {
-    std::vector<std::pair<champsim::module_lifecycle*, champsim::stat_report>> reports;
-    for (champsim::module_lifecycle& lifecycle : env.typed_view<champsim::module_lifecycle>("module_lifecycle")) {
-      champsim::stat_report report;
-      lifecycle.end_phase(report);
-      if (!report.empty()) {
-        reports.emplace_back(&lifecycle, std::move(report));
-      }
-    }
-    std::stable_sort(std::begin(reports), std::end(reports),
-                     [](const auto& lhs, const auto& rhs) { return lhs.first->stat_interface() < rhs.first->stat_interface(); });
-    phase_stats::region collected{{}, nlohmann::json::object()};
-    for (const auto& [lifecycle, report] : reports) {
-      collected.lines.insert(collected.lines.end(), report.text().begin(), report.text().end());
-      collected.stats[lifecycle->stat_interface()][lifecycle->stat_model()][lifecycle->stat_name()] = report.json_object();
-    }
-    return collected;
-  };
-  std::map<std::string, phase_stats::region> roi;
-
-  const auto time_quantum = std::accumulate(std::cbegin(operables), std::cend(operables), champsim::chrono::clock::duration::max(),
-                                            [](const auto acc, const operable& y) { return std::min(acc, y.clock_period); });
-
-  const int DEADLOCK_CYCLE = env.get_deadlock_cycles();
-
-  bool livelock_trigger{false};
-  uint64_t livelock_period{10000000};
-  uint64_t livelock_timer{0};
-  //                                   die | critical | warning
-  std::vector<double> livelock_threshold{0.01, 0.02, 0.05};
-  std::vector<uint64_t> livelock_instr(std::size(cores), 0);
-
-  // Perform phase
-  int stalled_cycle{0};
-  std::vector<bool> phase_complete(std::size(cores), false);
-  while (!std::accumulate(std::begin(phase_complete), std::end(phase_complete), true, std::logical_and{})) {
-    auto next_phase_complete = phase_complete;
-    global_clock.tick(time_quantum);
-
-    auto progress = do_cycle(operables, cores, traces, trace_index, global_clock);
-
-    if (progress == 0) {
-      ++stalled_cycle;
-    } else {
-      stalled_cycle = 0;
-    }
-
-    // Livelock detect, every livelock_period cycles, check progress and alert the user
-    livelock_timer++;
-    if (livelock_timer >= livelock_period) {
-      // for each cpu
-      for (champsim::modules::core_module& cpu : cores) {
-        // for each threshold
-        for (auto thres = std::begin(livelock_threshold); thres != std::end(livelock_threshold); thres++) {
-          double livelock_ipc = std::ceil(cpu.sim_instr() - livelock_instr[cpu.get_cpu_num()]) / std::ceil(livelock_period);
-          if (livelock_ipc <= *thres) {
-            if (std::distance(std::begin(livelock_threshold), thres) == 0) {
-              livelock_trigger = true;
-              fmt::print("{} CPU {} panic: IPC {:.5g} < {:.5g}\n", phase_name, cpu.get_cpu_num(), livelock_ipc, *thres);
-            } else if (std::distance(std::begin(livelock_threshold), thres) == 1)
-              fmt::print("{} CPU {} critical: IPC {:.5g} < {:.5g}\n", phase_name, cpu.get_cpu_num(), livelock_ipc, *thres);
-            else
-              fmt::print("{} CPU {} warning: IPC {:.5g} < {:.5g}\n", phase_name, cpu.get_cpu_num(), livelock_ipc, *thres);
-
-            break;
-          }
-        }
-        livelock_instr[cpu.get_cpu_num()] = cpu.sim_instr();
-      }
-      livelock_timer = 0;
-    }
-
-    if (stalled_cycle >= DEADLOCK_CYCLE || livelock_trigger) {
-      std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
-      exit(-1); // abort fails to flush which can truncate deadlock printouts, so use exit with -1 to indicate failure
-    }
-
-    // If any trace reaches EOF, terminate all phases
-    if (std::any_of(std::begin(traces), std::end(traces), [](const auto& tr) { return tr.eof(); })) {
-      std::fill(std::begin(next_phase_complete), std::end(next_phase_complete), true);
-    }
-
-    // Check for phase finish
-    for (champsim::modules::core_module& cpu : cores) {
-      // Phase complete
-      next_phase_complete[cpu.get_cpu_num()] = next_phase_complete[cpu.get_cpu_num()] || (cpu.sim_instr() >= length);
-    }
-
-    for (champsim::modules::core_module& cpu : cores) {
-      if (next_phase_complete[cpu.get_cpu_num()] != phase_complete[cpu.get_cpu_num()]) {
-        roi[cpu.consumer_name()] = end_phase_on_modules();
-
-        fmt::print("{} finished CPU {} instructions: {} cycles: {} cumulative IPC: {:.4g} (Simulation time: {:%H hr %M min %S sec})\n", phase_name,
-                   cpu.get_cpu_num(), cpu.sim_instr(), cpu.sim_cycle(), std::ceil(cpu.sim_instr()) / std::ceil(cpu.sim_cycle()), elapsed_time());
-      }
-    }
-
-    phase_complete = next_phase_complete;
-  }
-
-  for (champsim::modules::core_module& cpu : cores) {
-    fmt::print("{} complete CPU {} instructions: {} cycles: {} cumulative IPC: {:.4g} (Simulation time: {:%H hr %M min %S sec})\n", phase_name,
-               cpu.get_cpu_num(), cpu.sim_instr(), cpu.sim_cycle(), std::ceil(cpu.sim_instr()) / std::ceil(cpu.sim_cycle()), elapsed_time());
-  }
-
-  phase_stats stats;
-  stats.name = phase.name;
-
-  for (std::size_t i = 0; i < std::size(trace_index); ++i) {
-    stats.workloads.emplace_back(static_cast<int>(i), trace_names.at(trace_index.at(i)));
-  }
-
-  auto sim = end_phase_on_modules();
-  stats.lines = std::move(sim.lines);
-  stats.stats = std::move(sim.stats);
-  stats.roi = std::move(roi);
-
-  return stats;
 }
 
 // Assign framework-internal identities: consumers enumerate densely in config order; each producer gets its own id unless producers share a
@@ -263,30 +123,75 @@ identity_registry& identities()
 }
 
 // simulation entry point
-std::vector<phase_stats> main(modules::environment_module& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces)
+std::vector<phase_stats> main(modules::environment_module& env)
 {
   assign_identities(env);
-  for (modules::vmem_module& vm : env.typed_view<modules::vmem_module>("vmem")) {
-    for (modules::packet_consumer& consumer : env.typed_view<modules::packet_consumer>("packet_consumer")) {
-      (void)vm.get_pte_pa(champsim::origin{}.with_producer(static_cast<champsim::origin::id_type>(consumer.consumer_id())), champsim::page_number{},
-                          vm.get_pt_levels());
-    }
-  }
 
   for (champsim::operable& op : env.typed_view<champsim::operable>("operable")) {
     op.initialize();
   }
 
+  auto controllers = env.typed_view<modules::phase_controller>("phase_controller");
+  if (controllers.empty()) {
+    fmt::print("ERROR: no phase controller declared\n");
+    std::fflush(stdout);
+    std::exit(-1);
+  }
+  auto operables = env.typed_view<champsim::operable>("operable");
+  const auto time_quantum = std::accumulate(std::cbegin(operables), std::cend(operables), champsim::chrono::clock::duration::max(),
+                                            [](const auto acc, const operable& y) { return std::min(acc, y.clock_period); });
+
   champsim::chrono::clock global_clock;
   std::vector<phase_stats> results;
-  for (auto phase : phases) {
-    // call event listeners
-    handle_event<Event::BEGIN_PHASE>(phase.is_warmup);
-    // handle_begin_phase(0, phase.is_warmup);
 
-    auto stats = do_phase(phase, env, traces, global_clock);
-    if (!phase.is_warmup) {
-      results.push_back(stats);
+  // Each controller owns and drives its own phases through advance(): between phases it begins the next
+  // one (setting the modules' warmup flag before that phase's first tick); on completion it ends the
+  // phase, collects what its governed modules reported, and returns COMPLETE/DONE. main only ticks the
+  // operables, calls advance(), takes a completed phase's stats (before re-calling advance() to begin
+  // the next), ends the run once every controller is DONE, and aborts if any controller aborts.
+  std::vector<bool> finished(controllers.size(), false);
+  std::size_t finished_count = 0;
+
+  // Begin each controller's first phase before the first tick.
+  for (modules::phase_controller& controller : controllers) {
+    controller.advance(0);
+  }
+
+  while (finished_count < controllers.size()) {
+    global_clock.tick(time_quantum);
+    auto progress = do_cycle(operables, global_clock);
+
+    bool any_abort = false;
+    std::size_t idx = 0;
+    for (modules::phase_controller& controller : controllers) {
+      if (finished[idx]) {
+        ++idx;
+        continue;
+      }
+      auto phase_status = controller.advance(progress);
+
+      // COMPLETE: a phase ended — take the stats it collected (before the controller begins the next
+      // phase and the modules reset), then advance() again to begin the next phase before its first tick.
+      if (phase_status == modules::phase_controller::status::COMPLETE) {
+        if (auto collected = controller.take_phase_stats(); collected.has_value()) {
+          results.push_back(std::move(*collected));
+        }
+        phase_status = controller.advance(0);
+      }
+
+      if (phase_status == modules::phase_controller::status::ABORT) {
+        any_abort = true;
+      } else if (phase_status == modules::phase_controller::status::DONE) {
+        finished[idx] = true;
+        ++finished_count;
+      }
+      // CONTINUE: step the sim.
+      ++idx;
+    }
+
+    if (any_abort) {
+      std::for_each(std::begin(operables), std::end(operables), [](champsim::operable& c) { c.print_deadlock(); });
+      exit(-1); // abort fails to flush which can truncate deadlock printouts, so use exit with -1 to indicate failure
     }
   }
 

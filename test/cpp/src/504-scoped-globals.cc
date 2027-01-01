@@ -2,38 +2,41 @@
 #include <nlohmann/json.hpp>
 
 #include "environment.h"
+#include "instr.h"
 #include "modules.h"
+#include "instruction_producer.h"
 
 namespace
 {
 
-// Probe child: records what its constructor resolves for a set of knobs
-struct probe_btb_504 : public champsim::modules::btb {
+// Probe producer: records what its constructor resolves for a set of knobs
+struct probe_producer_504 : public champsim::modules::instruction_producer {
   long seen_shared, seen_inner, seen_parent_local;
 
-  explicit probe_btb_504(champsim::modules::ModuleBuilder builder)
+  explicit probe_producer_504(champsim::modules::ModuleBuilder builder)
       : seen_shared(builder.get_parameter<long>("t504_shared_knob", true, -1)), seen_inner(builder.get_parameter<long>("t504_inner_knob", true, -1)),
         seen_parent_local(builder.get_parameter<long>("t504_parent_local", true, -1))
   {
   }
-  void initialize_btb() override {}
-  void update_btb(champsim::address, champsim::address, bool, uint8_t) override {}
-  std::pair<champsim::address, bool> btb_prediction(champsim::address, uint8_t) override { return {}; }
+  const ooo_model_instr* peek() override { return nullptr; }
+  void consume() override {}
+  [[nodiscard]] bool eof() const override { return true; }
 };
 
-static champsim::modules::btb::register_module<probe_btb_504> probe_btb_reg("PROBE_BTB_504");
+static champsim::modules::instruction_producer::register_module<probe_producer_504> probe_producer_reg("PROBE_PRODUCER_504");
 
-// Probe core: records its own resolutions and constructs its children
+// Probe core: records its own resolutions and constructs its producer children
 struct probe_core_504 : public champsim::modules::core_module {
   long seen_shared, seen_explicit;
-  std::vector<probe_btb_504*> children_;
+  std::vector<probe_producer_504*> producers_;
 
   explicit probe_core_504(champsim::modules::ModuleBuilder builder)
       : core_module(champsim::chrono::picoseconds{250}), seen_shared(builder.get_parameter<long>("t504_shared_knob", true, -1)),
         seen_explicit(builder.get_parameter<long>("t504_explicit_knob", true, -1))
   {
-    for (const auto& sub : builder.get_submodules("btb", true)) {
-      children_.push_back(dynamic_cast<probe_btb_504*>(champsim::modules::btb::create_instance(sub, static_cast<champsim::modules::core_module*>(this))));
+    for (const auto& sub : builder.get_submodules("instruction_producer", true)) {
+      producers_.push_back(dynamic_cast<probe_producer_504*>(
+          champsim::modules::instruction_producer::create_instance(sub, static_cast<champsim::modules::packet_consumer*>(this))));
     }
   }
 
@@ -42,9 +45,8 @@ struct probe_core_504 : public champsim::modules::core_module {
   uint64_t sim_instr() const override { return 0; }
   uint64_t sim_cycle() const override { return 0; }
   long operate() override { return 0; }
-  void quiet(bool) override {}
-  uint8_t get_cpu_num() const override { return 0; }
   cpu_stats get_sim_stats() const override { return {}; }
+  bool producers_eof() const override { return true; }
 };
 
 static champsim::modules::core_module::register_module<probe_core_504> probe_core_reg("PROBE_CORE_504");
@@ -70,10 +72,10 @@ TEST_CASE("Top-level config scalars are globals and 'globals' blocks scope lexic
                {"t504_parent_local", 5},
                {"children",
                 nlohmann::json::array({
-                    nlohmann::json{{"name", "c0_src"}, {"module", "btb"}, {"model", "PROBE_BTB_504"}},
+                    nlohmann::json{{"name", "c0_src"}, {"module", "instruction_producer"}, {"model", "PROBE_PRODUCER_504"}},
                     nlohmann::json{{"name", "c0_src_shadow"},
-                                   {"module", "btb"},
-                                   {"model", "PROBE_BTB_504"},
+                                   {"module", "instruction_producer"},
+                                   {"model", "PROBE_PRODUCER_504"},
                                    {"t504_shared_knob", 1}},
                 })},
            },
@@ -91,7 +93,7 @@ TEST_CASE("Top-level config scalars are globals and 'globals' blocks scope lexic
   REQUIRE(cores.size() == 2);
   auto& c0 = dynamic_cast<probe_core_504&>(cores.at(0).get());
   auto& c1 = dynamic_cast<probe_core_504&>(cores.at(1).get());
-  REQUIRE(c0.children_.size() == 2);
+  REQUIRE(c0.producers_.size() == 2);
 
   SECTION("A bare top-level scalar is visible as a global")
   {
@@ -107,18 +109,18 @@ TEST_CASE("Top-level config scalars are globals and 'globals' blocks scope lexic
   SECTION("A module's 'globals' block shadows the root for itself and its subtree")
   {
     REQUIRE(c0.seen_shared == 9);
-    REQUIRE(c0.children_.at(0)->seen_shared == 9);
-    REQUIRE(c0.children_.at(0)->seen_inner == 3);
+    REQUIRE(c0.producers_.at(0)->seen_shared == 9);
+    REQUIRE(c0.producers_.at(0)->seen_inner == 3);
   }
 
   SECTION("A local parameter shadows every enclosing scope")
   {
-    REQUIRE(c0.children_.at(1)->seen_shared == 1);
+    REQUIRE(c0.producers_.at(1)->seen_shared == 1);
   }
 
   SECTION("Ordinary module parameters stay module-local")
   {
-    REQUIRE(c0.children_.at(0)->seen_parent_local == -1);
+    REQUIRE(c0.producers_.at(0)->seen_parent_local == -1);
   }
 
   SECTION("Scopes do not leak to siblings")

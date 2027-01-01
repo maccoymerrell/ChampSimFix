@@ -382,6 +382,34 @@ auto CACHE::initiate_tag_check(champsim::modules::channel_module* ul)
   };
 }
 
+long CACHE::poll_cycle()
+{
+  // Skip a cycle only when nothing is pending anywhere: no responses to
+  // finish, no inflight work, and no requests waiting on any upper channel.
+  // MSHR-only-pending state is skippable — the wake event is an arrival on
+  // lower_level->get_returned(), which is re-checked here every cycle.
+  const bool idle = std::empty(lower_level->get_returned()) && (lower_translate == nullptr || std::empty(lower_translate->get_returned()))
+                    && std::empty(inflight_fills) && std::empty(inflight_tag_check) && std::empty(translation_stash) && std::empty(internal_PQ)
+                    && std::all_of(std::cbegin(upper_levels), std::cend(upper_levels),
+                                   [](auto* ul) { return std::empty(ul->get_rq()) && std::empty(ul->get_wq()) && std::empty(ul->get_pq()); });
+  if (!idle) {
+    return 0;
+  }
+
+  // Per-cycle bookkeeping that operate() would have done must still happen on
+  // skipped cycles so the observable cycle stream is unchanged:
+  //  - the upper-level round-robin keeps its arbitration alignment, and
+  //  - prefetchers keep their contractual once-per-cycle hook (internal
+  //    clocks, lookahead machines). A prefetch issued here lands in
+  //    internal_PQ, so the next poll returns 0 — the same first
+  //    tag-check cycle it would get without skipping.
+  if (std::size(upper_levels) > 1) {
+    std::rotate(upper_levels.begin(), upper_levels.begin() + 1, upper_levels.end());
+  }
+  impl_prefetcher_cycle_operate();
+  return 1;
+}
+
 long CACHE::operate()
 {
   long progress{0};

@@ -12,7 +12,7 @@ SCENARIO("A store forwards to a later load only within its own address space")
     auto load_asid = GENERATE(champsim::origin::id_type{0}, champsim::origin::id_type{1});
 
     do_nothing_MRC mock_L1I, mock_L1D;
-    O3_CPU uut{champsim::modules::ModuleBuilder{"t251_core", "DEFAULT_CORE", champsim::defaults::default_core()}
+    O3_CPU uut{champsim::modules::ModuleBuilder{"t251_core", "DEFAULT_CORE", test_core_defaults("t251_core_producer")}
                    .add_parameter("fetch_queues", static_cast<champsim::modules::channel_module*>(&mock_L1I.queues))
                    .add_parameter("data_queues", static_cast<champsim::modules::channel_module*>(&mock_L1D.queues))
                    .add_parameter("dispatch_width", champsim::bandwidth::maximum_type{2})};

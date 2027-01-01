@@ -23,6 +23,7 @@
 #include "champsim.h"
 #include "chrono.h"
 #include "defaults.hpp"
+#include "phase_controller.h"
 #include "type_registry.h"
 #include "util/bits.h"
 
@@ -1036,6 +1037,23 @@ try {
         core_builder.add_submodule("btb", std::move(sub));
       }
     }
+    // Build the instruction_producer submodule. Default INSTRUCTION_PRODUCER (CLI traces); trace-less
+    // test/validation runs override via the builder param instruction_producer_model (e.g. NULL_INSTRUCTION_PRODUCER).
+    auto trace_names = builder.get_parameter<std::vector<std::string>>("traces", true, std::vector<std::string>{});
+    auto producer_model = builder.get_parameter<std::string>("instruction_producer_model", true, std::string{"INSTRUCTION_PRODUCER"});
+    auto producer_builder = ModuleBuilder{cc.name + ".instruction_producer", producer_model};
+
+    if (producer_model == "INSTRUCTION_PRODUCER") {
+      if (static_cast<std::size_t>(cc.index) >= trace_names.size()) {
+        fmt::print("[LEGACY_ENVIRONMENT] ERROR: no trace provided for cpu{}\n", cc.index);
+        std::exit(-1);
+      }
+      producer_builder.add_parameter("trace_file", trace_names[static_cast<std::size_t>(cc.index)]);
+      producer_builder.add_parameter("cloudsuite", builder.get_parameter<bool>("cloudsuite", true, false));
+      producer_builder.add_parameter("repeat", builder.get_parameter<bool>("repeat", true, true));
+    }
+    core_builder.add_submodule("instruction_producer", std::move(producer_builder));
+
     core_builder.add_parameter("clock_period", champsim::chrono::picoseconds{freq_to_period(cc.frequency)});
 
     // Forward all JSON scalar overrides (buffer sizes, latencies, etc.)
@@ -1110,6 +1128,32 @@ try {
     modules_by_type_["channel"].push_back(ch);
     module_order_.emplace_back(ch->NAME, "channel");
   }
+
+  // Legacy env owns the classic Warmup + Simulation phases, built from -w/-i (via cli_args). Built
+  // last so the controller's default "govern all" resolves against every module_lifecycle module.
+  {
+    auto cli_args = builder.get_parameter<json>("cli_args", true, json::object());
+    auto pc_builder = ModuleBuilder{"phase_controller", "PHASE_CONTROLLER"};
+    pc_builder.add_parameter("warmup_length", static_cast<uint64_t>(cli_args.value("warmup_instructions", int64_t{0})))
+        .add_parameter("simulation_length", static_cast<uint64_t>(cli_args.value("simulation_instructions", int64_t{0})));
+    builder_params_["phase_controller"] = pc_builder;
+    auto* phase_ctrl = module_base<phase_controller, environment_module>::create_instance(pc_builder, this);
+    modules_by_type_["phase_controller"].push_back(phase_ctrl);
+    module_order_.emplace_back("phase_controller", "phase_controller");
+  }
+
+  // The classic environment reports progress, so it builds the heartbeat the way it builds
+  // everything else. "hide_heartbeat" (what --hide-heartbeat sets) omits it.
+  if (!read(config, "the root", "hide_heartbeat", false)) {
+    auto hb_builder = ModuleBuilder{"heartbeat", "HEARTBEAT"};
+    hb_builder.add_parameter("frequency", read(config, "the root", "heartbeat_frequency", uint64_t{10000000}));
+    builder_params_["heartbeat"] = hb_builder;
+    auto* heartbeat = module_base<listener, environment_module>::create_instance(hb_builder, this);
+    modules_by_type_["listener"].push_back(heartbeat);
+    module_order_.emplace_back("heartbeat", "listener");
+  }
+
+  validate_phase_governance();
 } catch (const json::exception& e) {
   fmt::print("[LEGACY_ENVIRONMENT] ERROR: a value in the configuration is not of the type its key takes: {}\n", e.what());
   std::exit(-1);

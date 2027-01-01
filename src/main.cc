@@ -35,22 +35,19 @@
 #include "champsim.h"
 #include "defaults.hpp"
 #include "environment.h"
-#include "event_listeners.h"
 #include "legacy_environment.h"
 #include "modules.h"
 #include "ooo_cpu.h" // for O3_CPU
+#include "phase_controller.h"
 #include "phase_info.h"
 #include "stats_printer.h"
-#include "tracereader.h"
 #include "type_registry.h"
 #include "vmem.h"
 
 namespace champsim
 {
-std::vector<phase_stats> main(modules::environment_module& env, std::vector<phase_info>& phases, std::vector<tracereader>& traces);
+std::vector<phase_stats> main(modules::environment_module& env);
 }
-
-std::size_t NUM_CPUS = 1;
 
 // Collect all $varname references from a JSON document (recursive).
 static void collect_config_vars(const nlohmann::json& node, std::set<std::string>& out_vars, int depth = 0)
@@ -85,7 +82,6 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   long long warmup_instructions = 0;
   long long simulation_instructions = std::numeric_limits<long long>::max();
   std::string json_file_name;
-  std::vector<std::string> requested_listeners;
   std::vector<std::string> trace_names;
 
   app.add_option("--config", config_file_path, "Path to the JSON configuration file (use \"-\" for stdin)");
@@ -103,9 +99,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
   auto* json_option =
       app.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
 
-  app.add_option("--listeners", requested_listeners, "A list of the listeners to be attached to the run");
-
-  // Parse CLI first pass to get config file, then we'll know NUM_CPUS for trace validation
+  // First CLI pass reads the config file path; the second pass uses the resolved core count for trace validation.
   app.allow_extras(true);
   try {
     app.parse(argc, argv);
@@ -147,9 +141,11 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     fmt::print("ERROR: the configuration must be a JSON object\n");
     return -1;
   }
-  if (config_json.contains("environment") && !config_json["environment"].is_string()) {
-    fmt::print("ERROR: the configuration's \"environment\" must be a string\n");
-    return -1;
+  for (const auto& [key, expected] : {std::pair{"environment", nlohmann::json::value_t::string}, std::pair{"cycle_skip", nlohmann::json::value_t::boolean}}) {
+    if (config_json.contains(key) && config_json[key].type() != expected) {
+      fmt::print("ERROR: the configuration's \"{}\" must be a {}\n", key, expected == nlohmann::json::value_t::string ? "string" : "boolean");
+      return -1;
+    }
   }
 
   // Print config description if present
@@ -170,21 +166,12 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     fmt::print("ERROR: the configuration's \"num_cores\" must be a whole number from 1 to {}\n", std::numeric_limits<int>::max());
     return -1;
   }
-  NUM_CPUS = config_json.value("num_cores", 1u); // default to 1 CPU if not specified, needed for trace validation
+  // CLI expects one trace per packet producer. The legacy env spawns one producer per core,
+  // so its producer count == num_cores; explicit envs declare producers in the config and accept any count.
+  std::size_t legacy_num_producers = config_json.value("num_cores", 1u);
 
-  // Apply the heartbeat printout frequency from the config (root-level
-  // ``heartbeat_frequency``).  This is environment-agnostic: both the
-  // ENVIRONMENT and LEGACY_ENVIRONMENT paths share the same global Heartbeat
-  // listener defined in inc/event_listeners.h, so the field is honored
-  // regardless of which environment model the config selects.
-  if (const auto frequency = config_json.find("heartbeat_frequency");
-      frequency != config_json.end() && (!champsim::type_registry::is_count(*frequency) || frequency->get<uint64_t>() < 1)) {
-    fmt::print("ERROR: the configuration's \"heartbeat_frequency\" must be a whole number of at least 1\n");
-    return -1;
-  }
-  if (config_json.contains("heartbeat_frequency")) {
-    std::get<Heartbeat>(listeners).cycles_between_printouts = config_json.value("heartbeat_frequency", uint64_t{10000000});
-  }
+  // "cycle_skip" (default true) lets idle operables skip cycles; false forces operate() each cycle (A/B verification switch).
+  champsim::operable::set_skip_enabled(config_json.value("cycle_skip", true));
 
   // Scan config for $varname refs not covered by explicit CLI options; each becomes a
   // --varname option in the second pass, substituted into module params via cli_args.
@@ -201,7 +188,7 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     dynamic_cli_vars[vn] = "";
   }
 
-  // Re-parse with full validation now that NUM_CPUS is known
+  // Second CLI parse with full validation
   CLI::App app2{"A microarchitecture simulator for research and education"};
   app2.add_option("--config", config_file_path, "Path to the JSON configuration file");
   app2.add_flag("-c,--cloudsuite", knob_cloudsuite, "Read all traces using the cloudsuite format");
@@ -216,8 +203,13 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
       app2.add_option("--simulation_instructions", simulation_instructions, "[deprecated] use --simulation-instructions instead")->excludes(sim_instr_option);
   json_option =
       app2.add_option("--json", json_file_name, "The name of the file to receive JSON output. If no name is specified, stdout will be used")->expected(0, 1);
-  app2.add_option("--listeners", requested_listeners, "A list of the listeners to be attached to the run");
-  app2.add_option("traces", trace_names, "The paths to the traces")->required()->expected((int)NUM_CPUS)->check(CLI::ExistingFile);
+  // Legacy env requires exactly legacy_num_producers traces; explicit envs allow any (resolved via $traceN).
+  auto* trace_option = app2.add_option("traces", trace_names, "The paths to the traces");
+  if (is_legacy_env) {
+    trace_option->required()->expected(static_cast<int>(legacy_num_producers))->check(CLI::ExistingFile);
+  } else {
+    trace_option->check(CLI::ExistingFile);
+  }
 
   std::map<std::string, CLI::Option*> dynamic_cli_options;
   for (auto& [vn, val] : dynamic_cli_vars) {
@@ -235,8 +227,6 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     fmt::print("ERROR: the numbers of warmup and simulation instructions cannot be negative\n");
     return -1;
   }
-
-  init_event_listeners(requested_listeners);
 
   const bool warmup_given = (warmup_instr_option->count() > 0) || (deprec_warmup_instr_option->count() > 0);
   const bool simulation_given = (sim_instr_option->count() > 0) || (deprec_sim_instr_option->count() > 0);
@@ -261,24 +251,15 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     warmup_instructions = simulation_instructions / 5;
   }
 
-  std::vector<champsim::tracereader> traces;
-  std::transform(std::begin(trace_names), std::end(trace_names), std::back_inserter(traces),
-                 [knob_cloudsuite, repeat = simulation_given](auto name) { return get_tracereader(name, champsim::origin{}, knob_cloudsuite, repeat); });
-
-  std::vector<champsim::phase_info> phases{
-      {champsim::phase_info{"Warmup", true, static_cast<uint64_t>(warmup_instructions), std::vector<std::size_t>(std::size(trace_names), 0), trace_names},
-       champsim::phase_info{"Simulation", false, static_cast<uint64_t>(simulation_instructions), std::vector<std::size_t>(std::size(trace_names), 0),
-                            trace_names}}};
-
-  for (auto& p : phases) {
-    std::iota(std::begin(p.trace_index), std::end(p.trace_index), 0);
-  }
-
   // Construct the environment (after all CLI args are known); build a CLI args map for $-variable substitution.
   nlohmann::json cli_args = nlohmann::json::object();
   cli_args["warmup_instructions"] = warmup_instructions;
   cli_args["simulation_instructions"] = simulation_instructions;
   cli_args["cloudsuite"] = knob_cloudsuite;
+  // --hide-heartbeat is an input to whatever builds the heartbeat, so it travels with the config.
+  if (hide_heartbeat) {
+    config_json["hide_heartbeat"] = true;
+  }
   // Populate dynamic $-variables collected from the config. A variable given on the command line is coerced
   // to a number where the whole string is one; a variable not given is left out, so the environment falls
   // back to the configuration's own value for it or reports it as unresolved.
@@ -318,18 +299,17 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     cli_args[fmt::format("trace{}", i)] = trace_names[i];
   }
 
-  auto env_builder = champsim::modules::ModuleBuilder("environment", env_model).add_parameter("config_json", config_json).add_parameter("cli_args", cli_args);
+  auto env_builder = champsim::modules::ModuleBuilder("environment", env_model)
+                         .add_parameter("config_json", config_json)
+                         .add_parameter("traces", trace_names)
+                         .add_parameter("cloudsuite", knob_cloudsuite)
+                         .add_parameter("repeat", simulation_given)
+                         .add_parameter("cli_args", cli_args);
   champsim::modules::ModuleBuilder::set_dump_enabled(knob_dump);
   auto* gen_environment = champsim::modules::environment_module::create_instance(env_builder, static_cast<champsim::modules::environment_module*>(nullptr));
 
   if (knob_dump)
     fmt::print("=== End Module Builder Dump ===\n");
-
-  if (hide_heartbeat) {
-    for (champsim::modules::core_module& cpu : gen_environment->typed_view<champsim::modules::core_module>("core")) {
-      cpu.quiet(true);
-    }
-  }
 
   // A module that cannot get its memory says so as it is built. From here on, running out of memory
   // is reported wherever it happens, including where an exception could not be.
@@ -338,13 +318,26 @@ int main(int argc, char** argv) // NOLINT(bugprone-exception-escape)
     std::exit(-1);
   });
 
-  fmt::print("\n*** ChampSim Multicore Out-of-Order Simulator ***\nWarmup Instructions: {}\nSimulation Instructions: {}\nNumber of CPUs: {}\nPage size: {}\n\n",
-             phases.at(0).length, phases.at(1).length, std::size(gen_environment->typed_view<champsim::modules::core_module>("core")),
-             gen_environment->get_page_size());
+  fmt::print("\n*** ChampSim Multicore Out-of-Order Simulator ***\n");
+  // Each phase controller reports its own plan; main does not need the phase list.
+  for (champsim::modules::phase_controller& pc : gen_environment->typed_view<champsim::modules::phase_controller>("phase_controller"))
+    pc.print_phase_plan();
+  // Module counts: every registered interface with instances is listed, labelled by the plural
+  // it reports at registration (falling back to its interface name), so nothing here is
+  // hardcoded and a new interface appears automatically.
+  for (const auto& iface : champsim::modules::interface_registry::get_interface_names()) {
+    const auto count = gen_environment->get_num(iface);
+    if (count == 0) {
+      continue;
+    }
+    const auto label = champsim::modules::interface_registry::interface_display_name(iface);
+    fmt::print("{}: {}\n", label.empty() ? iface : label, count);
+  }
+  fmt::print("Page size: {}\n\n", gen_environment->get_page_size());
 
-  auto phase_stats = champsim::main(*gen_environment, phases, traces);
+  auto phase_stats = champsim::main(*gen_environment);
 
-  fmt::print("\nChampSim completed all CPUs\n\n");
+  fmt::print("\nChampSim completed all phases\n\n");
 
   champsim::plain_printer{std::cout}.print(phase_stats);
 

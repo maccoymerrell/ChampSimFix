@@ -1,12 +1,17 @@
+#include <algorithm>
 #include <any>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 #include <catch.hpp>
 #include <nlohmann/json.hpp>
 
 #include "environment.h"
 #include "modules.h"
 #include "cache.h"
+#include "phase_controller.h"
 
 using json = nlohmann::json;
 using champsim::modules::ModuleBuilder;
@@ -16,13 +21,68 @@ namespace {
 json load_config(const std::string& filename) {
   std::ifstream ifs(std::string{TEST_CONFIG_DIR} + filename);
   REQUIRE(ifs.is_open());
-  return json::parse(ifs);
+  auto config = json::parse(ifs);
+
+  // The shipped explicit configs declare a INSTRUCTION_PRODUCER driven by
+  // CLI $trace variables (so the configurations.yml workflow can validate
+  // them via bin/champsim). 502 doesn't run main.cc, so we replace any
+  // instruction_producer children on cores with a NULL_INSTRUCTION_PRODUCER mock —
+  // satisfying the required submodule without depending on CLI args.
+  if (config.contains("children")) {
+    int idx = 0;
+    for (auto& child : config["children"]) {
+      if (child.value("module", "") != "core") continue;
+      if (!child.contains("children")) child["children"] = json::array();
+      auto& kids = child["children"];
+      kids.erase(std::remove_if(kids.begin(), kids.end(),
+                                [](const json& k) { return k.value("module", "") == "instruction_producer"; }),
+                 kids.end());
+      kids.push_back(json{
+        {"name",   "t502_null_producer_" + std::to_string(idx++)},
+        {"module", "instruction_producer"},
+        {"model",  "NULL_INSTRUCTION_PRODUCER"}
+      });
+    }
+  }
+  return config;
 }
 
 champsim::modules::environment_module* make_explicit_env(const json& config) {
   auto builder = ModuleBuilder{"test_explicit_env", "ENVIRONMENT"};
   builder.add_parameter("config_json", config);
+  // The fixtures take their phase lengths from the command line, as a real run supplies them.
+  builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}});
   return champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
+}
+
+// Variants derived in-memory from the base explicit config, rather than checked-in near-duplicates.
+json config_custom() {
+  auto config = load_config("explicit-1core.json");
+  config["block_size"] = 128;
+  config["page_size"] = 8192;
+  return config;
+}
+
+json config_altmodules() {
+  auto config = load_config("explicit-1core.json");
+  const std::map<std::string, std::string> models{{"llc_pf", "ip_stride"},  {"llc_repl", "srrip"},  {"l1d_pf", "ip_stride"}, {"l1d_repl", "srrip"},
+                                                  {"l2c_pf", "ip_stride"},  {"l2c_repl", "srrip"},  {"cpu0_bp", "hashed_perceptron"}};
+  std::function<void(json&)> apply = [&](json& node) {
+    if (node.is_object()) {
+      if (node.contains("name")) {
+        auto it = models.find(node["name"].get<std::string>());
+        if (it != models.end())
+          node["model"] = it->second;
+      }
+      for (auto& item : node.items())
+        apply(item.value());
+    } else if (node.is_array()) {
+      for (auto& elem : node)
+        apply(elem);
+    }
+  };
+  apply(config);
+  return config;
 }
 
 champsim::modules::cache_module* get_cache(champsim::modules::environment_module* env, const std::string& name) {
@@ -74,7 +134,7 @@ SCENARIO("Explicit environment constructs correct topology from 1-core config") 
 
 SCENARIO("Explicit environment respects custom block_size and page_size") {
   GIVEN("A config with block_size=128 and page_size=8192 loaded from file") {
-    auto config = load_config("explicit-1core-custom.json");
+    auto config = config_custom();
     auto* env = make_explicit_env(config);
 
     THEN("block_size is 128") {
@@ -271,6 +331,8 @@ SCENARIO("Explicit environment dump mode does not crash") {
     auto config = load_config("explicit-1core.json");
     auto builder = ModuleBuilder{"dump_explicit_env", "ENVIRONMENT"};
     builder.add_parameter("config_json", config);
+  // The fixtures take their phase lengths from the command line, as a real run supplies them.
+  builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}});
 
     THEN("Construction succeeds and dump log is non-empty") {
       auto* env = champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
@@ -290,6 +352,8 @@ SCENARIO("Explicit environment dump log contains expected modules and parameters
     auto config = load_config("explicit-1core.json");
     auto builder = ModuleBuilder{"dump_explicit", "ENVIRONMENT"};
     builder.add_parameter("config_json", config);
+  // The fixtures take their phase lengths from the command line, as a real run supplies them.
+  builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}});
     champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
     auto& log = ModuleBuilder::get_dump_log();
 
@@ -377,7 +441,7 @@ SCENARIO("Explicit environment supports multi-core via explicit module declarati
 
 SCENARIO("Explicit environment constructs with alternative module choices") {
   GIVEN("A 1-core config with ip_stride prefetchers, srrip replacement, and hashed_perceptron BP") {
-    auto config = load_config("explicit-1core-altmodules.json");
+    auto config = config_altmodules();
     auto* env = make_explicit_env(config);
 
     THEN("num_cpus is 1") {
@@ -432,7 +496,7 @@ SCENARIO("Explicit environment constructs with alternative module choices") {
 
 SCENARIO("Explicit environment with custom config still has correct cache sizes") {
   GIVEN("A custom 1-core config with block_size=128") {
-    auto config = load_config("explicit-1core-custom.json");
+    auto config = config_custom();
     auto* env = make_explicit_env(config);
 
     THEN("L1D has num_sets=64, num_ways=12 (same as base config)") {
@@ -461,7 +525,10 @@ SCENARIO("Explicit environment with custom config still has correct cache sizes"
 
 SCENARIO("The explicit environment derives its deadlock threshold from its modules' clocks") {
   GIVEN("The shipped explicit configuration, which describes the legacy default's system") {
-    auto* env = make_explicit_env(load_config("../../champsim_config_explicit.json"));
+    auto builder = ModuleBuilder{"test_shipped_explicit_env", "ENVIRONMENT"};
+    builder.add_parameter("config_json", load_config("../../champsim_config_explicit.json"));
+    builder.add_parameter("cli_args", json{{"warmup_instructions", 0}, {"simulation_instructions", 0}, {"cloudsuite", false}, {"heartbeat_frequency", 1000}});
+    auto* env = champsim::modules::environment_module::create_instance(builder, static_cast<champsim::modules::environment_module*>(nullptr));
 
     THEN("It is the legacy default's: two times 500000, for a 250 ps core and a 625 ps memory controller") {
       REQUIRE(env->get_deadlock_cycles() == 1000000);
@@ -507,8 +574,6 @@ struct listing_core_502 : public champsim::modules::core_module {
   uint64_t sim_instr() const override { return 0; }
   uint64_t sim_cycle() const override { return 0; }
   long operate() override { return 0; }
-  void quiet(bool) override {}
-  uint8_t get_cpu_num() const override { return 0; }
   cpu_stats get_sim_stats() const override { return {}; }
 };
 

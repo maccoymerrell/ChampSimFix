@@ -6,6 +6,7 @@
 #include "environment.h"
 #include "instr.h"
 #include "modules.h"
+#include "instruction_producer.h"
 
 namespace champsim
 {
@@ -15,21 +16,20 @@ void assign_identities(modules::environment_module& env);
 namespace
 {
 
-struct probe_producer_505 : public champsim::modules::btb, public champsim::modules::packet_producer {
+struct probe_producer_505 : public champsim::modules::instruction_producer {
   explicit probe_producer_505(champsim::modules::ModuleBuilder builder) { producer_group_ = builder.get_parameter<std::string>("producer_group", true, std::string{}); }
-  void initialize_btb() override {}
-  void update_btb(champsim::address, champsim::address, bool, uint8_t) override {}
-  std::pair<champsim::address, bool> btb_prediction(champsim::address, uint8_t) override { return {}; }
+  const ooo_model_instr* peek() override { return nullptr; }
+  void consume() override {}
   [[nodiscard]] bool eof() const override { return true; }
 };
 
-static champsim::modules::btb::register_module<probe_producer_505> probe_producer_reg("PROBE_PRODUCER_505");
+static champsim::modules::instruction_producer::register_module<probe_producer_505> probe_producer_reg("PROBE_PRODUCER_505");
 
 struct probe_core_505 : public champsim::modules::core_module {
   explicit probe_core_505(champsim::modules::ModuleBuilder builder) : core_module(champsim::chrono::picoseconds{250})
   {
-    for (const auto& sub : builder.get_submodules("btb", true)) {
-      champsim::modules::btb::create_instance(sub, static_cast<champsim::modules::core_module*>(this));
+    for (const auto& sub : builder.get_submodules("instruction_producer", true)) {
+      champsim::modules::instruction_producer::create_instance(sub, static_cast<champsim::modules::packet_consumer*>(this));
     }
   }
 
@@ -38,8 +38,6 @@ struct probe_core_505 : public champsim::modules::core_module {
   uint64_t sim_instr() const override { return 0; }
   uint64_t sim_cycle() const override { return 0; }
   long operate() override { return 0; }
-  void quiet(bool) override {}
-  uint8_t get_cpu_num() const override { return 0; }
   cpu_stats get_sim_stats() const override { return {}; }
   bool producers_eof() const override { return true; }
 };
@@ -63,9 +61,9 @@ TEST_CASE("num_consumers, num_producers, and num_producer_groups are each counte
                {"model", "PROBE_CORE_505"},
                {"children",
                 nlohmann::json::array({
-                    nlohmann::json{{"name", "t505_c0_srcA"}, {"module", "btb"}, {"model", "PROBE_PRODUCER_505"}, {"producer_group", "t505_shared"}},
-                    nlohmann::json{{"name", "t505_c0_srcB"}, {"module", "btb"}, {"model", "PROBE_PRODUCER_505"}, {"producer_group", "t505_shared"}},
-                    nlohmann::json{{"name", "t505_c0_srcC"}, {"module", "btb"}, {"model", "PROBE_PRODUCER_505"}},
+                    nlohmann::json{{"name", "t505_c0_srcA"}, {"module", "instruction_producer"}, {"model", "PROBE_PRODUCER_505"}, {"producer_group", "t505_shared"}},
+                    nlohmann::json{{"name", "t505_c0_srcB"}, {"module", "instruction_producer"}, {"model", "PROBE_PRODUCER_505"}, {"producer_group", "t505_shared"}},
+                    nlohmann::json{{"name", "t505_c0_srcC"}, {"module", "instruction_producer"}, {"model", "PROBE_PRODUCER_505"}},
                 })},
            },
            nlohmann::json{
@@ -74,7 +72,7 @@ TEST_CASE("num_consumers, num_producers, and num_producer_groups are each counte
                {"model", "PROBE_CORE_505"},
                {"children",
                 nlohmann::json::array({
-                    nlohmann::json{{"name", "t505_c1_src"}, {"module", "btb"}, {"model", "PROBE_PRODUCER_505"}},
+                    nlohmann::json{{"name", "t505_c1_src"}, {"module", "instruction_producer"}, {"model", "PROBE_PRODUCER_505"}},
                 })},
            },
        })},

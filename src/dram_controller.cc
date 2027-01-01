@@ -138,6 +138,53 @@ long MEMORY_CONTROLLER::operate()
   return progress;
 }
 
+long MEMORY_CONTROLLER::poll_cycle()
+{
+  // Skippable only when no upper channel has a waiting request and no DRAM channel has pending/timer-due work (bank, dbus, due refresh, unsettled
+  // write mode). Skip at most 1 cycle: work can arrive on the uppers any cycle.
+  const bool uppers_idle = std::all_of(std::cbegin(queues), std::cend(queues),
+                                       [](auto* ul) { return std::empty(ul->get_rq()) && std::empty(ul->get_wq()) && std::empty(ul->get_pq()); });
+  if (!uppers_idle) {
+    return 0;
+  }
+  // Channels are parent-ticked and lag one period behind this controller's current_time; probe them at the time they would reach.
+  const bool channels_idle =
+      std::all_of(std::cbegin(channels), std::cend(channels), [](const auto& chan) { return !chan.would_do_work_at(chan.current_time + chan.clock_period); });
+  if (!channels_idle) {
+    return 0;
+  }
+
+  // Keep the parent-ticked channels' clocks in lockstep across the skipped cycle, or their refresh timers and timestamps fall permanently behind.
+  for (auto& channel : channels) {
+    channel.current_time += channel.clock_period;
+  }
+  return 1;
+}
+
+bool DRAM_CHANNEL::would_do_work_at(champsim::chrono::clock::time_point t) const
+{
+  // A due refresh mutates bank state and counts progress.
+  if (t >= last_refresh + tREF) {
+    return true;
+  }
+  // An unsettled write burst: swap_write_mode() flips to read mode next operated cycle even with empty queues, so run it for real to land the
+  // turn-around penalty on time.
+  if (write_mode) {
+    return true;
+  }
+  // Any bank or data-bus activity in flight.
+  if (active_request != std::cend(bank_request)) {
+    return true;
+  }
+  if (std::any_of(std::cbegin(bank_request), std::cend(bank_request),
+                  [](const auto& b_req) { return b_req.valid || b_req.need_refresh || b_req.under_refresh; })) {
+    return true;
+  }
+  // Any queued request.
+  return std::any_of(std::cbegin(RQ), std::cend(RQ), [](const auto& entry) { return entry.has_value(); })
+         || std::any_of(std::cbegin(WQ), std::cend(WQ), [](const auto& entry) { return entry.has_value(); });
+}
+
 long DRAM_CHANNEL::operate()
 {
   long progress{0};
@@ -167,9 +214,18 @@ long DRAM_CHANNEL::operate()
   check_read_collision();
   progress += finish_dbus_request();
   swap_write_mode();
-  progress += schedule_refresh();
+  schedule_refresh();
   progress += populate_dbus();
   progress += service_packet(schedule_packet());
+
+  // Timer-scheduled work in flight — an active data-bus transfer, or a bank busy/mid-refresh — does
+  // no request work this cycle but is liveness, not a stall. Report it as progress so a stalled-but-
+  // waiting system (e.g. behind a refresh) is not flagged as deadlocked.
+  if (progress == 0 && (active_request != std::cend(bank_request) || std::any_of(std::cbegin(bank_request), std::cend(bank_request), [](const auto& b_req) {
+                          return b_req.valid || b_req.need_refresh || b_req.under_refresh;
+                        }))) {
+    progress = 1;
+  }
 
   return progress;
 }
@@ -195,11 +251,8 @@ long DRAM_CHANNEL::finish_dbus_request()
   return progress;
 }
 
-long DRAM_CHANNEL::schedule_refresh()
+void DRAM_CHANNEL::schedule_refresh()
 {
-  long progress = {0};
-  // check if we reached refresh cycle
-
   bool schedule_refresh = current_time >= last_refresh + tREF;
   // if so, record stats
   if (schedule_refresh) {
@@ -210,7 +263,8 @@ long DRAM_CHANNEL::schedule_refresh()
       refresh_row -= address_mapping.rows();
   }
 
-  // go through each bank, and handle refreshes
+  // Handle refreshes per bank. A refresh services no request, but operate() still reports it as
+  // progress (a busy/mid-refresh bank is liveness), so a system stalled behind one is not deadlocked.
   for (auto& b_req : bank_request) {
     // refresh is now needed for this bank
     if (schedule_refresh) {
@@ -226,13 +280,8 @@ long DRAM_CHANNEL::schedule_refresh()
     else if (b_req.under_refresh && b_req.ready_time <= current_time) {
       b_req.under_refresh = false;
       b_req.open_row.reset();
-      progress++;
     }
-
-    if (b_req.under_refresh)
-      progress++;
   }
-  return (progress);
 }
 
 void DRAM_CHANNEL::swap_write_mode()

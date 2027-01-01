@@ -13,7 +13,7 @@ SCENARIO("An instruction that hits the DIB does not fetch from the L1I while it 
     release_MRC mock_L1I;
     do_nothing_MRC mock_L1D;
 
-    O3_CPU uut{champsim::modules::ModuleBuilder{"t152_core", "DEFAULT_CORE", champsim::defaults::default_core()}
+    O3_CPU uut{champsim::modules::ModuleBuilder{"t152_core", "DEFAULT_CORE", test_core_defaults("t152_core_ws")}
                    .add_parameter("fetch_queues", static_cast<champsim::modules::channel_module*>(&mock_L1I.queues))
                    .add_parameter("data_queues", static_cast<champsim::modules::channel_module*>(&mock_L1D.queues))};
     uut._begin_phase(false);

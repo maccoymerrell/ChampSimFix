@@ -18,13 +18,60 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <map>
+#include <string>
+#include <vector>
+#include <fmt/core.h>
+#include <fmt/ranges.h>
 
 #include "cache.h"
+#include "instruction_producer.h"
+#include "module_lifecycle.h"
+#include "phase_controller.h"
 
 // Static member definitions
 bool champsim::modules::ModuleBuilder::global_dump_enabled_ = false;
 std::string champsim::modules::ModuleBuilder::dump_log_;
+
+// Every module_lifecycle module must be governed by exactly one phase controller (disjoint sets that
+// cover all of them), so no module hears a phase edge from a controller in a different phase. An
+// environment calls this once its phase controllers are built.
+void champsim::modules::environment_module::validate_phase_governance() const
+{
+  auto controllers = typed_view<phase_controller>("phase_controller");
+  if (controllers.empty()) {
+    return; // the orchestrator reports the missing-controller error
+  }
+
+  std::map<champsim::module_lifecycle*, std::size_t> owning_controller;
+  std::size_t controller_idx = 0;
+  for (auto& controller : controllers) {
+    for (auto* lifecycle : controller.get().governed_modules()) {
+      if (!owning_controller.try_emplace(lifecycle, controller_idx).second) {
+        fmt::print("ERROR: {} is governed by more than one phase controller, or listed twice by one; governance sets must be disjoint (a controller "
+                   "with no \"governs\" governs every module declared before it)\n",
+                   lifecycle->stat_name());
+        std::exit(-1);
+      }
+    }
+    ++controller_idx;
+  }
+
+  std::vector<std::string> orphans;
+  for (auto& lifecycle : typed_view<champsim::module_lifecycle>("module_lifecycle")) {
+    if (owning_controller.find(&lifecycle.get()) == owning_controller.end()) {
+      orphans.push_back(lifecycle.get().stat_name());
+    }
+  }
+  if (!orphans.empty()) {
+    fmt::print("ERROR: {} module_lifecycle module(s) are governed by no phase controller ({}); every module_lifecycle module must be governed (a "
+               "controller with no \"governs\" governs every module declared before it)\n",
+               orphans.size(), fmt::join(orphans, ", "));
+    std::exit(-1);
+  }
+}
 
 // Initialize the process-wide globals builder with the system-wide defaults so
 // modules constructed without an environment (e.g. unit tests) still get sane
@@ -82,6 +129,7 @@ static champsim::modules::environment_module::register_interface env_iface_reg("
 // builds its instruction producers, a cache its prefetchers), not by the
 // environment — registering them names the interface for nested-instance
 // enrollment and lets environment views cover them.
+static champsim::modules::instruction_producer::register_interface instruction_producer_iface_reg("instruction_producer", "instruction producers");
 static champsim::modules::prefetcher::register_interface prefetcher_iface_reg("prefetcher", "prefetchers");
 static champsim::modules::replacement::register_interface replacement_iface_reg("replacement", "replacement policies");
 static champsim::modules::branch_predictor::register_interface branch_predictor_iface_reg("branch_predictor", "branch predictors");

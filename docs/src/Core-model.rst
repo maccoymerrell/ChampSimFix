@@ -82,11 +82,13 @@ Decoded Instruction Buffer (DIB)
 Submodules
 --------------------------------------
 
-Each ``O3_CPU`` instance has two submodules attached through its ``"children"`` array:
+Each ``O3_CPU`` instance has three submodules attached through its ``"children"`` array:
 
 * A **branch predictor** (``"module": "branch_predictor"``), e.g. ``hashed_perceptron``,
   ``bimodal``, ``gshare``, ``perceptron``.
 * A **BTB** (``"module": "btb"``), e.g. ``basic_btb``.
+* An **instruction producer** (interface ``"instruction_producer"``), e.g. ``INSTRUCTION_PRODUCER``,
+  which supplies the core's instruction stream. A core requires at least one.
 
 --------------------------------------
 Pipeline Stages
@@ -141,8 +143,9 @@ Key Public Methods
 Lifecycle hooks
 ^^^^^^^^^^^^^^^^^^
 
-``initialize()``, ``begin_phase()``, ``end_phase()``
-    Called by the simulation framework at appropriate lifecycle points.
+``initialize()``, ``begin_phase(bool warmup)``, ``end_phase(stat_report&)``
+    Called by the simulation framework at appropriate lifecycle points. ``end_phase`` writes the
+    phase's statistics into the report it is given.
 
 ``operate()``
     Main per-cycle function that drives all pipeline stages.
@@ -150,11 +153,11 @@ Lifecycle hooks
 Statistics
 ^^^^^^^^^^^^
 
-``sim_instr()`` / ``sim_cycle()`` / ``roi_instr()`` / ``roi_cycle()``
-    Return instruction and cycle counts for simulation and region-of-interest phases.
+``sim_instr()`` / ``sim_cycle()``
+    Return instruction and cycle counts for the current phase.
 
-``get_sim_stats()`` / ``get_roi_stats()``
-    Return full performance counter structures.
+``get_sim_stats()``
+    Return the current phase's full performance counter structure.
 
 --------------------------------------
 Module Interface Hooks

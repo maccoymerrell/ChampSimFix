@@ -143,6 +143,18 @@ auto PageTableWalker::step_translation(const mshr_type& source) -> std::optional
   return std::nullopt;
 }
 
+long PageTableWalker::poll_cycle()
+{
+  // Skip only when no walk state exists anywhere: nothing returned from
+  // below, no in-flight walk steps, and no requests on any upper channel.
+  // MSHR entries awaiting a lower-level response are skippable — the wake
+  // event is an arrival on lower_level->get_returned(), re-checked here
+  // every cycle.
+  const bool idle = std::empty(lower_level->get_returned()) && std::empty(finished) && std::empty(completed)
+                    && std::all_of(std::cbegin(upper_levels), std::cend(upper_levels), [](auto* ul) { return std::empty(ul->get_rq()); });
+  return idle ? 1 : 0;
+}
+
 long PageTableWalker::operate()
 {
   long progress{0};

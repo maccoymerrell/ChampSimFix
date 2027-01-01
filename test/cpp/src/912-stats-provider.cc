@@ -31,8 +31,6 @@ struct stats_core : public champsim::modules::core_module {
   uint64_t sim_cycle() const override { return 200; }
   long operate() override { return 0; }
   cpu_stats get_sim_stats() const override { return sim_stats_; }
-  void quiet(bool) override {}
-  uint8_t get_cpu_num() const override { return 0; }
 
   void end_phase(champsim::stat_report& out) override { format_stats(sim_stats_, out); }
 };

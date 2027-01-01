@@ -5,6 +5,7 @@
 #include "identity_registry.h"
 #include "instr.h"
 #include "modules.h"
+#include "instruction_producer.h"
 
 namespace champsim
 {
@@ -15,24 +16,23 @@ namespace
 {
 
 // A producer that accepts the optional "producer_group" sharing label
-struct labeled_producer_087 : public champsim::modules::btb, public champsim::modules::packet_producer {
+struct labeled_producer_087 : public champsim::modules::instruction_producer {
   explicit labeled_producer_087(champsim::modules::ModuleBuilder builder) { producer_group_ = builder.get_parameter<std::string>("producer_group", true, std::string{}); }
-  void initialize_btb() override {}
-  void update_btb(champsim::address, champsim::address, bool, uint8_t) override {}
-  std::pair<champsim::address, bool> btb_prediction(champsim::address, uint8_t) override { return {}; }
+  const ooo_model_instr* peek() override { return nullptr; }
+  void consume() override {}
   [[nodiscard]] bool eof() const override { return true; }
 };
 
-static champsim::modules::btb::register_module<labeled_producer_087> labeled_producer_reg("LABELED_PRODUCER_087");
+static champsim::modules::instruction_producer::register_module<labeled_producer_087> labeled_producer_reg("LABELED_PRODUCER_087");
 
 struct id_core_087 : public champsim::modules::core_module {
   std::vector<labeled_producer_087*> producers_;
 
   explicit id_core_087(champsim::modules::ModuleBuilder builder) : core_module(champsim::chrono::picoseconds{250})
   {
-    for (const auto& sub : builder.get_submodules("btb", true)) {
+    for (const auto& sub : builder.get_submodules("instruction_producer", true)) {
       producers_.push_back(
-          dynamic_cast<labeled_producer_087*>(champsim::modules::btb::create_instance(sub, static_cast<champsim::modules::core_module*>(this))));
+          dynamic_cast<labeled_producer_087*>(champsim::modules::instruction_producer::create_instance(sub, static_cast<champsim::modules::packet_consumer*>(this))));
     }
   }
 
@@ -41,8 +41,6 @@ struct id_core_087 : public champsim::modules::core_module {
   uint64_t sim_instr() const override { return 0; }
   uint64_t sim_cycle() const override { return 0; }
   long operate() override { return 0; }
-  void quiet(bool) override {}
-  uint8_t get_cpu_num() const override { return 0; }
   cpu_stats get_sim_stats() const override { return {}; }
   bool producers_eof() const override { return true; }
 };
@@ -51,7 +49,7 @@ static champsim::modules::core_module::register_module<id_core_087> id_core_reg(
 
 nlohmann::json producer_json(const std::string& name, const std::string& label = {})
 {
-  nlohmann::json src{{"name", name}, {"module", "btb"}, {"model", "LABELED_PRODUCER_087"}};
+  nlohmann::json src{{"name", name}, {"module", "instruction_producer"}, {"model", "LABELED_PRODUCER_087"}};
   if (!label.empty()) {
     src["producer_group"] = label;
   }

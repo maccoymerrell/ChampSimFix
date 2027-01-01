@@ -26,9 +26,8 @@ struct probe_core_507 : public champsim::modules::core_module {
   uint64_t sim_instr() const override { return 0; }
   uint64_t sim_cycle() const override { return 0; }
   long operate() override { return 0; }
-  void quiet(bool) override {}
-  uint8_t get_cpu_num() const override { return 0; }
   cpu_stats get_sim_stats() const override { return {}; }
+  bool producers_eof() const override { return true; }
 };
 
 static champsim::modules::core_module::register_module<probe_core_507> probe_core_reg_507("PROBE_CORE_507");

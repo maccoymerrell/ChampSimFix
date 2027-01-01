@@ -21,6 +21,7 @@
 #include <deque>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -35,7 +36,7 @@ class tracereader
   static uint64_t instr_unique_id; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
   struct reader_concept {
     virtual ~reader_concept() = default;
-    virtual ooo_model_instr operator()() = 0;
+    virtual std::optional<ooo_model_instr> operator()() = 0;
     [[nodiscard]] virtual bool eof() const = 0;
   };
 
@@ -47,7 +48,7 @@ class tracereader
     template <typename U>
     using has_eof = decltype(std::declval<U>().eof());
 
-    ooo_model_instr operator()() override { return intern_(); }
+    std::optional<ooo_model_instr> operator()() override { return intern_(); }
     [[nodiscard]] bool eof() const override
     {
       if constexpr (champsim::is_detected_v<has_eof, T>) {
@@ -65,10 +66,14 @@ public:
   {
   }
 
-  auto operator()()
+  // The next instruction, or std::nullopt if the trace is exhausted.
+  // Always safe to call, including on an empty trace.
+  std::optional<ooo_model_instr> operator()()
   {
     auto retval = (*pimpl_)();
-    retval.instr_id = instr_unique_id++;
+    if (retval.has_value()) {
+      retval->instr_id = instr_unique_id++;
+    }
     return retval;
   }
 
@@ -90,7 +95,7 @@ class bulk_tracereader
   std::deque<ooo_model_instr> instr_buffer;
 
 public:
-  ooo_model_instr operator()();
+  std::optional<ooo_model_instr> operator()();
 
   bulk_tracereader(champsim::origin origin, std::string tf) : origin_(origin), trace_file(tf) {}
   bulk_tracereader(champsim::origin origin, F&& file) : origin_(origin), trace_file(std::move(file)) {}
@@ -109,7 +114,7 @@ void set_branch_targets(It begin, It end)
 }
 
 template <typename T, typename F>
-ooo_model_instr bulk_tracereader<T, F>::operator()()
+std::optional<ooo_model_instr> bulk_tracereader<T, F>::operator()()
 {
   if (std::size(instr_buffer) <= refresh_thresh) {
     std::array<T, buffer_size - refresh_thresh> trace_read_buf;
@@ -133,7 +138,12 @@ ooo_model_instr bulk_tracereader<T, F>::operator()()
     set_branch_targets(std::begin(instr_buffer), std::end(instr_buffer));
   }
 
-  auto retval = instr_buffer.front();
+  // Exhausted (or empty) trace: report emptiness instead of invoking UB.
+  if (std::empty(instr_buffer)) {
+    return std::nullopt;
+  }
+
+  auto retval = std::optional<ooo_model_instr>{instr_buffer.front()};
   instr_buffer.pop_front();
 
   return retval;

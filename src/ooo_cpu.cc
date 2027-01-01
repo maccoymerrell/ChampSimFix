@@ -32,8 +32,9 @@
 #include "cache.h"
 #include "champsim.h"
 #include "deadlock.h"
-#include "event_listeners.h"
+#include "hooks.h"
 #include "instruction.h"
+#include "instruction_producer.h"
 #include "json_stat_builder.h"
 #include "util/span.h"
 #include "util/stat_format.h"
@@ -55,6 +56,7 @@ long O3_CPU::operate()
   progress += fetch_instruction(); // fetch
   progress += check_dib();
   initialize_instruction();
+  fill_from_producers(); // refill after the drain
 
   return progress;
 }
@@ -70,6 +72,7 @@ void O3_CPU::begin_phase(bool /*warmup*/)
 {
   begin_phase_instr = num_retired;
   begin_phase_time = current_time;
+  phase_start_unreported_ = true;
 
   // Record where the next phase begins
   stats_type stats;
@@ -739,15 +742,50 @@ long O3_CPU::retire_rob()
     }
   }
 
-  uint64_t cycles = current_time.time_since_epoch() / clock_period;
-  auto cpu = static_cast<uint32_t>(consumer_id());
-  handle_event<Event::RETIRE>(cpu, retire_begin, retire_end, cycles);
-
   auto retire_count = std::distance(retire_begin, retire_end);
   num_retired += retire_count;
+  if (retire_count > 0 || phase_start_unreported_) {
+    // We advanced, or this is the first cycle of a phase, which is where its rates are measured
+    // from: report it against ourselves as a packet_consumer, in instructions. Whether anything is
+    // listening is the hook's business, not ours.
+    phase_start_unreported_ = false;
+    champsim::hooks::progress.emit(static_cast<const champsim::modules::packet_consumer&>(*this), static_cast<uint64_t>(num_retired),
+                                   static_cast<uint64_t>(current_time.time_since_epoch() / clock_period));
+  }
   ROB.erase(retire_begin, retire_end);
 
   return retire_count;
+}
+
+void O3_CPU::fill_from_producers()
+{
+  for (auto* producer : instruction_producer_pimpl) {
+    for (auto space = instructions_requested(); space > 0; --space) {
+      auto instr = producer->next();
+      if (!instr.has_value()) {
+        break;
+      }
+      push_instruction(std::move(*instr));
+    }
+  }
+}
+
+std::vector<std::string> O3_CPU::producer_descriptions() const
+{
+  std::vector<std::string> out;
+  for (const auto* producer : instruction_producer_pimpl) {
+    if (auto desc = producer->describe(); !desc.empty()) {
+      out.push_back(std::move(desc));
+    }
+  }
+  return out;
+}
+
+bool O3_CPU::producers_eof() const
+{
+  if (instruction_producer_pimpl.empty())
+    return true;
+  return std::all_of(instruction_producer_pimpl.begin(), instruction_producer_pimpl.end(), [](const auto* producer) { return producer->eof(); });
 }
 
 void O3_CPU::impl_initialize_branch_predictor() const
@@ -910,5 +948,52 @@ void champsim::modules::core_module::format_stats(const stats_type& stats, champ
     mpki.add(std::string{branch_type_names.at(champsim::to_underlying(type))}, stats.branch_type_misses.value_or(type, 0));
   }
 }
+
+uint64_t champsim::modules::core_module::sim_progress() const { return sim_instr(); }
+
+// Health policy for instruction consumers: retirement rate <= 0.01 IPC over
+// the check window is a stall (the classic livelock thresholds).
+champsim::modules::packet_consumer::consumer_health champsim::modules::core_module::check_health(uint64_t elapsed)
+{
+  const uint64_t progress = sim_progress();
+  const double rate = std::ceil(static_cast<double>(progress - health_last_progress_)) / std::ceil(static_cast<double>(elapsed));
+  health_last_progress_ = progress;
+
+  if (rate <= 0.01) {
+    fmt::print("CPU {} panic: progress rate {:.5g} <= {:.5g}\n", consumer_id(), rate, 0.01);
+    return consumer_health::stalled;
+  }
+  if (rate <= 0.02) {
+    fmt::print("CPU {} critical: progress rate {:.5g} <= {:.5g}\n", consumer_id(), rate, 0.02);
+    return consumer_health::critical;
+  }
+  if (rate <= 0.05) {
+    fmt::print("CPU {} warning: progress rate {:.5g} <= {:.5g}\n", consumer_id(), rate, 0.05);
+    return consumer_health::warning;
+  }
+  return consumer_health::healthy;
+}
+
+void champsim::modules::core_module::reset_health() { health_last_progress_ = sim_progress(); }
+
+std::string champsim::modules::core_module::producer_finish_message(const std::string& phase_name) const
+{
+  return fmt::format("{} finished CPU {} instructions: {} cycles: {} cumulative IPC: {:.4g}", phase_name, consumer_id(), sim_instr(), sim_cycle(),
+                     std::ceil(static_cast<double>(sim_instr())) / std::ceil(static_cast<double>(sim_cycle())));
+}
+
+std::string champsim::modules::core_module::phase_complete_message(const std::string& phase_name) const
+{
+  return fmt::format("{} complete CPU {} instructions: {} cycles: {} cumulative IPC: {:.4g}", phase_name, consumer_id(), sim_instr(), sim_cycle(),
+                     std::ceil(static_cast<double>(sim_instr())) / std::ceil(static_cast<double>(sim_cycle())));
+}
+
+std::string champsim::modules::core_module::progress_message(uint64_t total_progress, uint64_t total_cycles, double interval_rate, double cumulative_rate) const
+{
+  return fmt::format("Heartbeat CPU {} instructions: {} cycles: {} heartbeat IPC: {:.4} cumulative IPC: {:.4}", consumer_id(), total_progress, total_cycles,
+                     interval_rate, cumulative_rate);
+}
+
+std::string champsim::modules::core_module::progress_unit() const { return "instructions"; }
 
 champsim::modules::core_module::register_module<O3_CPU> default_cpu_module("DEFAULT_CORE");

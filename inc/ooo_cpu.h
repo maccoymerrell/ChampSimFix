@@ -24,6 +24,7 @@
 
 #include <array>
 #include <bitset>
+#include <cstdlib>
 #include <deque>
 #include <limits>
 #include <memory>
@@ -38,6 +39,7 @@
 #include "channel.h"
 #include "core_stats.h"
 #include "instruction.h"
+#include "instruction_producer.h"
 #include "modules.h"
 #include "msl/lru_table.h"
 #include "operable.h"
@@ -87,13 +89,10 @@ public:
   long long begin_phase_instr = 0;
   champsim::chrono::clock::time_point finish_phase_time{};
   long long finish_phase_instr = 0;
-  champsim::chrono::clock::time_point last_heartbeat_time{};
-  long long last_heartbeat_instr = 0;
+  bool phase_start_unreported_ = false; // a phase began and its first cycle has not been reported to the progress hook
 
   // instruction
   long long num_retired = 0;
-
-  bool show_heartbeat = true;
 
   using stats_type = cpu_stats;
 
@@ -179,15 +178,17 @@ public:
 
   [[nodiscard]] uint64_t sim_instr() const final { return num_retired - begin_phase_instr; }
   [[nodiscard]] uint64_t sim_cycle() const final { return (current_time.time_since_epoch() / clock_period) - sim_stats.begin_cycles; }
-  uint8_t get_cpu_num() const final { return static_cast<uint8_t>(consumer_id()); }
   stats_type get_sim_stats() const final { return sim_stats; }
-
-  void quiet(bool enable) final { show_heartbeat = !enable; }
 
   void print_deadlock() final;
 
   std::vector<champsim::modules::branch_predictor*> branch_module_pimpl;
   std::vector<champsim::modules::btb*> btb_module_pimpl;
+  std::vector<champsim::modules::instruction_producer*> instruction_producer_pimpl;
+
+  void fill_from_producers();
+  bool producers_eof() const final;
+  std::vector<std::string> producer_descriptions() const final;
 
   // NOLINTBEGIN(readability-make-member-function-const): legacy modules use non-const hooks
   void impl_initialize_branch_predictor() const;
@@ -239,6 +240,13 @@ public:
     // Construct BTB submodules
     for (const auto& sub : builder.get_submodules("btb"))
       btb_module_pimpl.push_back(champsim::modules::btb::create_instance(sub, static_cast<champsim::modules::core_module*>(this)));
+
+    // The core consumes instruction packets, so it attaches instruction_producer
+    // children directly — the interface it is designed for.
+    for (const auto& sub : builder.get_submodules("instruction_producer")) {
+      instruction_producer_pimpl.push_back(
+          champsim::modules::instruction_producer::create_instance(sub, static_cast<champsim::modules::packet_consumer*>(this)));
+    }
   }
 };
 

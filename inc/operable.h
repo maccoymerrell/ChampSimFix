@@ -39,8 +39,16 @@ public:
 
   virtual void initialize() {} // LCOV_EXCL_LINE
   virtual long operate() = 0;
+
+  // Idle-skip hook: return 0 to simulate this cycle, n>0 to skip n cycles (no progress). Must still tick per-cycle submodule hooks on skips, and
+  // skip at most 1 cycle if work can arrive by external push. Disabled globally via set_skip_enabled(false) / config "cycle_skip".
+  virtual long poll_cycle() { return 0; } // LCOV_EXCL_LINE
+
   virtual void print_deadlock() {} // LCOV_EXCL_LINE
   virtual void end_simulation() {} // LCOV_EXCL_LINE
+
+  static void set_skip_enabled(bool enabled);
+  static bool skip_enabled();
 
   [[deprecated]] uint64_t current_cycle() const;
 };

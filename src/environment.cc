@@ -395,6 +395,8 @@ champsim::environment::environment(ModuleBuilder builder)
       deadlock_cycles_ = deadlock_cycles_for(max_ps, min_ps);
     }
   }
+
+  validate_phase_governance();
 }
 
 // ====== Nested-instance enrollment ======

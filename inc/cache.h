@@ -191,6 +191,7 @@ public:
   std::deque<fill_type> inflight_fills;
 
   long operate() final;
+  long poll_cycle() final;
   void initialize() final;
   void begin_phase(bool warmup) final;
   void end_phase(champsim::stat_report& out) final;

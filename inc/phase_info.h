@@ -27,12 +27,19 @@
 namespace champsim
 {
 
+// A phase of the run: a name, a warmup flag, an ROI flag, and a length
+// denominated in each consumer's own progress unit (instructions for
+// cores, packets for a network consumer, ...). roi selects whether the phase
+// contributes to region-of-interest statistics — typically !is_warmup, but
+// independent so a run can contain unmeasured non-warmup phases (e.g. a
+// fast-forward between warmup and the measured region). Workload identity
+// (e.g. trace paths) is not part of the phase — producers describe themselves
+// via packet_producer::describe().
 struct phase_info {
   std::string name;
   bool is_warmup;
+  bool roi;
   uint64_t length;
-  std::vector<std::size_t> trace_index;
-  std::vector<std::string> trace_names;
 };
 
 // One measured phase's statistics: what its governed modules reported, in both output formats.

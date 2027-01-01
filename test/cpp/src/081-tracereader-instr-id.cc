@@ -16,7 +16,7 @@ TEST_CASE("A single tracereader produces monotonically increasing instruction ID
   std::vector<std::invoke_result_t<decltype(uut)>> generated_instrs{};
   std::generate_n(std::back_inserter(generated_instrs), 10, std::ref(uut));
   std::vector<uint64_t> ids{};
-  std::transform(std::begin(generated_instrs), std::end(generated_instrs), std::back_inserter(ids), [](const auto& x) { return x.instr_id; });
+  std::transform(std::begin(generated_instrs), std::end(generated_instrs), std::back_inserter(ids), [](const auto& x) { return x->instr_id; });
 
   REQUIRE_THAT(ids, champsim::test::MonotonicallyIncreasingMatcher{});
 }
@@ -34,7 +34,7 @@ TEST_CASE("Two tracereaders produce monotonically increasing instruction IDs")
   std::generate_n(std::back_inserter(generated_instrs), 10, std::ref(uuta));
   std::generate_n(std::back_inserter(generated_instrs), 10, std::ref(uutb));
   std::vector<uint64_t> ids{};
-  std::transform(std::begin(generated_instrs), std::end(generated_instrs), std::back_inserter(ids), [](const auto& x) { return x.instr_id; });
+  std::transform(std::begin(generated_instrs), std::end(generated_instrs), std::back_inserter(ids), [](const auto& x) { return x->instr_id; });
 
   REQUIRE_THAT(ids, champsim::test::MonotonicallyIncreasingMatcher{});
 }

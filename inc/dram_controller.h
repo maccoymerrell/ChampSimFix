@@ -172,7 +172,7 @@ struct DRAM_CHANNEL final : public champsim::operable {
   void check_write_collision();
   void check_read_collision();
   long finish_dbus_request();
-  long schedule_refresh();
+  void schedule_refresh();
   void swap_write_mode();
   long populate_dbus();
   DRAM_CHANNEL::queue_type::iterator schedule_packet();
@@ -182,6 +182,12 @@ struct DRAM_CHANNEL final : public champsim::operable {
   long operate() final;
   void begin_phase(bool warmup) final;
   void print_deadlock() final;
+
+  // True if operate() would perform (or settle) any work at time t: pending
+  // queue entries, bank/bus activity, a due refresh, or a write->read mode
+  // switch. Used by the owning MEMORY_CONTROLLER's poll_cycle(); this channel
+  // is parent-ticked, so its own poll_cycle() is never consulted.
+  bool would_do_work_at(champsim::chrono::clock::time_point t) const;
 
   std::size_t bank_request_capacity() const;
   std::size_t bankgroup_request_capacity() const;
@@ -213,6 +219,7 @@ public:
 
   void initialize() final;
   long operate() final;
+  long poll_cycle() final;
   void begin_phase(bool warmup) final;
   void end_phase(champsim::stat_report& out) final;
   void print_deadlock() final;

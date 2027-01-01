@@ -4,8 +4,8 @@
 #include "environment.h"
 #include "modules.h"
 
-// Uses PROBE_CORE_504 (a registered core model that accepts optional
-// btb children) and PROBE_BTB_504 (test-only btb).
+// Uses MOCK_CORE_913 (a registered core model that accepts optional
+// instruction_producer children) and NULL_INSTRUCTION_PRODUCER (test-only producer).
 
 TEST_CASE("Nested submodule instances enroll with the explicit environment's views")
 {
@@ -14,9 +14,9 @@ TEST_CASE("Nested submodule instances enroll with the explicit environment's vie
           nlohmann::json{
               {"name", "c0"},
               {"module", "core"},
-              {"model", "PROBE_CORE_504"},
+              {"model", "MOCK_CORE_913"},
               {"children", nlohmann::json::array({
-                  nlohmann::json{{"name", "c0_src"}, {"module", "btb"}, {"model", "PROBE_BTB_504"}},
+                  nlohmann::json{{"name", "c0_src"}, {"module", "instruction_producer"}, {"model", "NULL_INSTRUCTION_PRODUCER"}},
               })},
           },
       })},
@@ -27,9 +27,9 @@ TEST_CASE("Nested submodule instances enroll with the explicit environment's vie
     .add_parameter("cli_args", nlohmann::json::object());
   auto* env = champsim::modules::environment_module::create_instance(env_builder, static_cast<champsim::modules::environment_module*>(nullptr));
 
-  SECTION("The nested btb is visible by its interface name") {
-    REQUIRE(env->view("btb").size() == 1);
-    REQUIRE(env->get_num("btb") == 1);
+  SECTION("The nested instruction producer is visible by its interface name") {
+    REQUIRE(env->view("instruction_producer").size() == 1);
+    REQUIRE(env->get_num("instruction_producer") == 1);
   }
 
   SECTION("Aggregate views and counts agree (the 'Trace producers: 0' bug)") {
