@@ -536,8 +536,8 @@ void O3_CPU::do_memory_scheduling(ooo_model_instr& instr)
         (*q_entry)->finish(instr);
         q_entry->reset();
       } else {
-        assert(sq_it->instr_id < instr.instr_id);      // The found SQ entry is a prior store
-        sq_it->lq_depend_on_me.emplace_back(*q_entry); // Forward the load when the store finishes
+        assert(sq_it->instr_id < instr.instr_id);          // The found SQ entry is a prior store
+        sq_it->lq_depend_on_me.emplace_back(*q_entry);     // Forward the load when the store finishes
         (*q_entry)->forwarding_store_id = sq_it->instr_id; // The load waits on the store to finish
 
         if constexpr (champsim::debug_print) {

@@ -47,8 +47,7 @@ auto widths_per_block(const champsim::modules::ModuleBuilder& builder, unsigned 
 MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
     : champsim::modules::memory_controller_module(builder.get_parameter<champsim::chrono::picoseconds>("mc_period")),
       queues(std::move(builder.get_parameter<std::vector<channel_type*>>("ul_channels"))),
-      channel_width(builder.get_parameter<champsim::data::bytes>("channel_width")),
-      block_size_(builder.get_parameter<unsigned>("block_size", true, 64u)),
+      channel_width(builder.get_parameter<champsim::data::bytes>("channel_width")), block_size_(builder.get_parameter<unsigned>("block_size", true, 64u)),
       address_mapping(channel_width, widths_per_block(builder, block_size_, channel_width), builder.get_parameter<std::size_t>("channels"),
                       builder.get_parameter<std::size_t>("bankgroups"), builder.get_parameter<std::size_t>("banks"),
                       builder.get_parameter<std::size_t>("columns"), builder.get_parameter<std::size_t>("ranks"), builder.get_parameter<std::size_t>("rows")),
@@ -85,11 +84,9 @@ DRAM_CHANNEL::DRAM_CHANNEL(champsim::chrono::picoseconds dbus_period, champsim::
     : champsim::operable(mc_period), address_mapping(addr_mapper), WQ{wq_size}, RQ{rq_size}, channel_width(width),
       DRAM_ROWS_PER_REFRESH(address_mapping.rows() / refreshes_per_period), tRP(n_rp * mc_period), tRCD(n_rcd * mc_period), tCAS(n_cas * mc_period),
       tRAS(n_ras * mc_period), tREF(refresh_period / refreshes_per_period),
-      tRFC(std::sqrt(champsim::data::bits_per_byte * champsim::data::gibibytes{density()}.to<double>()) * mc_period * n_ras),
-      DRAM_DBUS_TURN_AROUND_TIME(tRAS),
+      tRFC(std::sqrt(champsim::data::bits_per_byte * champsim::data::gibibytes{density()}.to<double>()) * mc_period * n_ras), DRAM_DBUS_TURN_AROUND_TIME(tRAS),
       DRAM_DBUS_RETURN_TIME(dbus_period * address_mapping.prefetch_size),
-      DRAM_DBUS_BANKGROUP_STALL(dbus_period * std::max(address_mapping.prefetch_size / 3, std::size_t{1})),
-      data_bus_period(dbus_period)
+      DRAM_DBUS_BANKGROUP_STALL(dbus_period * std::max(address_mapping.prefetch_size / 3, std::size_t{1})), data_bus_period(dbus_period)
 {
   request_array_type br(address_mapping.ranks() * address_mapping.banks() * address_mapping.bankgroups());
   bank_request = br;

@@ -307,8 +307,9 @@ private:
               return std::optional<T>{std::any_cast<T>(std::move(converted))};
           }
         }
-        fmt::print("[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct? (the module reads {}; the value given is {})\n",
-                   module_name, name, champsim::readable_type_name(typeid(T)), champsim::readable_type_name(a.type()));
+        fmt::print(
+            "[MODULE] [{}] ERROR: Casting failed while retrieving parameter {}, is your parameter type correct? (the module reads {}; the value given is {})\n",
+            module_name, name, champsim::readable_type_name(typeid(T)), champsim::readable_type_name(a.type()));
         exit(-1);
       }
     };
