@@ -45,7 +45,6 @@ struct probe_core_504 : public champsim::modules::core_module {
   void quiet(bool) override {}
   uint8_t get_cpu_num() const override { return 0; }
   cpu_stats get_sim_stats() const override { return {}; }
-  cpu_stats get_roi_stats() const override { return {}; }
 };
 
 static champsim::modules::core_module::register_module<probe_core_504> probe_core_reg("PROBE_CORE_504");

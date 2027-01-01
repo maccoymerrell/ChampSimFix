@@ -43,8 +43,7 @@ struct test_fixture {
     // Initialize the prefetching and replacement
     for (auto elem : elements) {
       elem->initialize();
-      elem->warmup = false;
-      elem->begin_phase();
+      elem->_begin_phase(false);
     }
   }
 
@@ -57,7 +56,7 @@ struct test_fixture {
       pkt.address = addr;
       pkt.is_translated = true;
       pkt.instr_id = id++;
-      pkt.cpu = 0;
+      pkt.origin = champsim::origin{0, 0};
       pkt.type = access_type::WRITE;
 
       mock_ul.issue(pkt);

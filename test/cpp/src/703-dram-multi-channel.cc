@@ -44,8 +44,7 @@ SCENARIO("A memory controller with several channels serves the requests of each 
     const auto dram_channels = GENERATE(as<std::size_t>{}, 2, 4);
     auto upper = make_upper_channel_703();
     MEMORY_CONTROLLER uut{controller_builder_703(dram_channels, upper)};
-    uut.warmup = false;
-    uut.begin_phase();
+    uut._begin_phase(false);
 
     THEN("It has that many channels") { REQUIRE(uut.get_num_channels() == dram_channels); }
 

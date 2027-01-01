@@ -5,7 +5,6 @@
 
 #include "extent.h"
 #include "modules.h"
-std::size_t NUM_CPUS = 1;
 
 namespace {
 // Reset the process-wide globals builder back to its system defaults so each
@@ -20,6 +19,10 @@ void reset_globals_to_defaults()
   g = champsim::modules::ModuleBuilder{"<globals>", "<globals>"};
   g.add_parameter("block_size",      64u);
   g.add_parameter("page_size",       4096u);
+  // num_consumers is stamped into the globals during env construction and sizes per-consumer
+  // replacement state (ship/drrip). Reset it to the single-consumer default so a multi-core config's
+  // count cannot leak into a later test that builds modules without that config.
+  g.add_parameter("num_consumers", std::size_t{1});
   // Re-sync the cached extents used by page_number / block_offset / etc.
   champsim::refresh_address_extents();
 }

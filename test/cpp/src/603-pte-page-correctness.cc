@@ -31,8 +31,7 @@ SCENARIO("The page table steps have correct offsets") {
 
     std::array<champsim::operable*, 3> elements{{&mock_ul, &uut, &mock_ll}};
 
-    uut.warmup = false;
-    uut.begin_phase();
+    uut._begin_phase(false);
 
     //uint64_t addr = (0xffff'ffff'ffe0'0000 | ((3*(level+1)) << LOG2_PAGE_SIZE)) << (level * 9);
 
@@ -57,7 +56,7 @@ SCENARIO("The page table steps have correct offsets") {
         decltype(mock_ul)::request_type test;
         test.address = addr;
         test.v_address = test.address;
-        test.cpu = 0;
+        test.origin = champsim::origin{0, 0};
 
         auto test_result = mock_ul.issue(test);
         REQUIRE(test_result);

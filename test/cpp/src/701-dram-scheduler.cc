@@ -89,8 +89,7 @@ SCENARIO("A series of reads arrive at the memory controller and are reordered")
                               .add_parameter("refreshes_per_period", REFRESHES_PER_PERIOD)
                               .add_parameter("channel_width", champsim::data::bytes{PREFETCH_SIZE})};
     // test
-    uut.warmup = false;
-    uut.channels[0].warmup = false;
+    uut._begin_phase(false);
     // packets need address
     /*
      * | row address | rank index | column address | bank index | channel | block offset |

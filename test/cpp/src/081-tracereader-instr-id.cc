@@ -10,7 +10,7 @@
 TEST_CASE("A single tracereader produces monotonically increasing instruction IDs")
 {
   champsim::tracereader uut{[]() {
-    return ooo_model_instr{0, input_instr{}};
+    return ooo_model_instr{champsim::origin{0, 0}, input_instr{}};
   }};
 
   std::vector<std::invoke_result_t<decltype(uut)>> generated_instrs{};
@@ -24,10 +24,10 @@ TEST_CASE("A single tracereader produces monotonically increasing instruction ID
 TEST_CASE("Two tracereaders produce monotonically increasing instruction IDs")
 {
   champsim::tracereader uuta{[]() {
-    return ooo_model_instr{0, input_instr{}};
+    return ooo_model_instr{champsim::origin{0, 0}, input_instr{}};
   }};
   champsim::tracereader uutb{[]() {
-    return ooo_model_instr{0, input_instr{}};
+    return ooo_model_instr{champsim::origin{0, 0}, input_instr{}};
   }};
 
   std::vector<std::invoke_result_t<decltype(uuta)>> generated_instrs{};

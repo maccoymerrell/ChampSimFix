@@ -24,8 +24,7 @@ SCENARIO("The spp_dev prefetcher follows a stride within a page")
     std::array<champsim::operable*, 4> elements{{&mock_ll, &mock_lt, &mock_ul, &uut}};
     for (auto elem : elements) {
       elem->initialize();
-      elem->warmup = false;
-      elem->begin_phase();
+      elem->_begin_phase(false);
     }
 
     WHEN("Loads step through a page one block at a time")
@@ -38,7 +37,6 @@ SCENARIO("The spp_dev prefetcher follows a stride within a page")
         load.v_address = load.address;
         load.ip = champsim::address{0xcafecafe};
         load.instr_id = static_cast<uint64_t>(i + 1);
-        load.cpu = 0;
         REQUIRE(mock_ul.issue(load));
         for (int cycle = 0; cycle < 100; ++cycle)
           for (auto elem : elements)

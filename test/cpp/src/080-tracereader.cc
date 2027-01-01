@@ -45,7 +45,7 @@ const std::string trace{{
 
 TEST_CASE("A tracereader can read the byte representation of an input_instr")
 {
-  champsim::bulk_tracereader<input_instr, std::istringstream> uut{0, std::istringstream{trace}};
+  champsim::bulk_tracereader<input_instr, std::istringstream> uut{champsim::origin{0, 0}, std::istringstream{trace}};
   auto inst0 = uut();
   REQUIRE(inst0.ip == champsim::address{0x4c00133a});
   REQUIRE(inst0.is_branch == false);
