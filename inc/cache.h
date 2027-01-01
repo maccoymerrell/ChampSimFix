@@ -250,8 +250,8 @@ public:
   long operate() final;
   long poll_cycle() final;
   void initialize() final;
-  void begin_phase(bool warmup) override;
-  void end_phase(champsim::stat_report& out) override;
+  void begin_phase(bool warmup) final;
+  void end_phase(champsim::stat_report& out) final;
   void end_simulation() final;
 
 private:

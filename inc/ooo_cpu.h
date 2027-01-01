@@ -197,8 +197,8 @@ public:
 
   void initialize() final;
   long operate() final;
-  void begin_phase(bool warmup) override;
-  void end_phase(champsim::stat_report& out) override;
+  void begin_phase(bool warmup) final;
+  void end_phase(champsim::stat_report& out) final;
 
 private:
   // Free LQ slot count, maintained at the four LQ mutation sites so dispatch

@@ -94,9 +94,9 @@ std::any parse_time(const json& val)
   if (value < 0 || value / static_cast<double>(units_per_second) >= max_seconds)
     throw std::invalid_argument(fmt::format("a time cannot be negative or {} seconds and above", max_seconds));
   // A whole number is scaled exactly. A fraction of a unit ("0.25n") is kept to the nearest base unit.
-  auto in_unit = [value](auto unit) -> std::any {
-    const auto whole = static_cast<int64_t>(value);
-    return static_cast<double>(whole) == value ? unit * whole : unit * value;
+  auto in_unit = [number = value](auto unit) -> std::any {
+    const auto whole = static_cast<int64_t>(number);
+    return static_cast<double>(whole) == number ? unit * whole : unit * number;
   };
   if (suffix == "n")
     return in_unit(champsim::chrono::nanoseconds{1});
