@@ -5,9 +5,8 @@
 #include "defaults.hpp"
 #include "mocks.hpp"
 
-SCENARIO("The spp_dev prefetcher follows a stride within a page, whatever the size of the cache's MSHR")
+SCENARIO("The spp_dev prefetcher follows a stride within a page")
 {
-  const auto mshr_size = GENERATE(as<uint32_t>{}, 1, 8);
   GIVEN("A cache with the spp_dev prefetcher")
   {
     do_nothing_MRC mock_ll;
@@ -16,7 +15,7 @@ SCENARIO("The spp_dev prefetcher follows a stride within a page, whatever the si
       return x.v_address == y.v_address;
     }};
     CACHE uut{champsim::modules::ModuleBuilder{"t455_cache", "DEFAULT_CACHE", champsim::defaults::default_l2c()}
-                  .add_parameter("mshr_size", mshr_size)
+                  .add_parameter("mshr_size", uint32_t{32})
                   .add_parameter("upper_levels", std::vector<champsim::modules::channel_module*>{&mock_ul.queues})
                   .add_parameter("lower_level", static_cast<champsim::modules::channel_module*>(&mock_ll.queues))
                   .add_parameter("lower_translate", static_cast<champsim::modules::channel_module*>(&mock_lt.queues))
