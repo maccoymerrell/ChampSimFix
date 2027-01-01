@@ -135,8 +135,9 @@ void check_root(const json& config)
   if (config.contains("block_size") && (!is_power_of_two(config["block_size"]) || config["block_size"].get<uint64_t>() < 2)) {
     malformed(where, "\"block_size\" must be a power of two, in bytes");
   }
-  if (config.contains("page_size") && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64})
-                                       || config["page_size"].get<uint64_t>() > std::numeric_limits<unsigned>::max())) {
+  if (config.contains("page_size")
+      && (!is_power_of_two(config["page_size"]) || config["page_size"].get<uint64_t>() <= config.value("block_size", uint64_t{64})
+          || config["page_size"].get<uint64_t>() > std::numeric_limits<unsigned>::max())) {
     malformed(where, "\"page_size\" must be a power of two, in bytes, larger than a block and below 4 GiB");
   }
   if (config.contains("globals") && !config["globals"].is_object()) {

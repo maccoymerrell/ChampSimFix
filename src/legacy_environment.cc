@@ -43,19 +43,9 @@ int64_t parse_size_value(const json& val)
   auto s = val.is_string() ? val.get<std::string>() : val.dump();
   // Ordered longest-suffix-first to avoid prefix ambiguity (e.g. "kB" before "k")
   // Every unit here is a power of two, and is paired with the type registry's name for it
-  static const std::pair<std::string, std::string> suffixes[] = {{"TiB", "Ti"},
-                                                                 {"TB", "Ti"},
-                                                                 {"GiB", "Gi"},
-                                                                 {"GB", "Gi"},
-                                                                 {"MiB", "Mi"},
-                                                                 {"MB", "Mi"},
-                                                                 {"kiB", "Ki"},
-                                                                 {"kB", "Ki"},
-                                                                 {"T", "Ti"},
-                                                                 {"G", "Gi"},
-                                                                 {"M", "Mi"},
-                                                                 {"k", "Ki"},
-                                                                 {"B", ""}};
+  static const std::pair<std::string, std::string> suffixes[] = {{"TiB", "Ti"}, {"TB", "Ti"},  {"GiB", "Gi"}, {"GB", "Gi"}, {"MiB", "Mi"},
+                                                                 {"MB", "Mi"},  {"kiB", "Ki"}, {"kB", "Ki"},  {"T", "Ti"},  {"G", "Gi"},
+                                                                 {"M", "Mi"},   {"k", "Ki"},   {"B", ""}};
   for (auto& [suffix, unit] : suffixes) {
     if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
       s.erase(s.size() - suffix.size());
