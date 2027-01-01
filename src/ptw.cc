@@ -41,7 +41,7 @@ PageTableWalker::PageTableWalker(champsim::modules::ModuleBuilder builder)
   if (std::find(std::begin(upper_levels), std::end(upper_levels), lower_level) != std::end(upper_levels)) {
     builder.bad_parameter("lower_level", "must not also be one of the walker's upper_levels");
   }
-  log2_page_size_ = builder.get_parameter<unsigned>("log2_page_size");
+  log2_page_size_ = champsim::lg2(builder.get_parameter<unsigned>("page_size"));
   MSHR.set_capacity(MSHR_SIZE);
   finished.set_capacity(MSHR_SIZE);
   completed.set_capacity(MSHR_SIZE);

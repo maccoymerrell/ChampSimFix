@@ -67,8 +67,6 @@ public:
   size_t get_num(const std::string& interface_name) const override { return view(interface_name).size(); }
   unsigned get_block_size() const override { return block_size_; }
   unsigned get_page_size() const override { return page_size_; }
-  unsigned get_log2_block_size() const override { return champsim::lg2(block_size_); }
-  unsigned get_log2_page_size() const override { return champsim::lg2(page_size_); }
   int get_deadlock_cycles() const override { return deadlock_cycles_; }
 
   const champsim::modules::ModuleBuilder get_builder_params(const std::string& module_name) const override

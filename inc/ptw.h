@@ -113,7 +113,7 @@ public:
   void print_deadlock() final;
 
 private:
-  unsigned log2_page_size_ = 12;
+  unsigned log2_page_size_;
 };
 
 #endif

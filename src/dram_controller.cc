@@ -47,7 +47,7 @@ auto widths_per_block(const champsim::modules::ModuleBuilder& builder, unsigned 
 MEMORY_CONTROLLER::MEMORY_CONTROLLER(champsim::modules::ModuleBuilder builder)
     : champsim::modules::memory_controller_module(builder.get_parameter<champsim::chrono::picoseconds>("mc_period")),
       queues(std::move(builder.get_parameter<std::vector<channel_type*>>("ul_channels"))),
-      channel_width(builder.get_parameter<champsim::data::bytes>("channel_width")), block_size_(builder.get_parameter<unsigned>("block_size", true, 64u)),
+      channel_width(builder.get_parameter<champsim::data::bytes>("channel_width")), block_size_(builder.get_parameter<unsigned>("block_size")),
       address_mapping(channel_width, widths_per_block(builder, block_size_, channel_width), builder.get_parameter<std::size_t>("channels"),
                       builder.get_parameter<std::size_t>("bankgroups"), builder.get_parameter<std::size_t>("banks"),
                       builder.get_parameter<std::size_t>("columns"), builder.get_parameter<std::size_t>("ranks"), builder.get_parameter<std::size_t>("rows")),

@@ -6,11 +6,11 @@
 champsim::modules::prefetcher::register_module<spp_dev> spp_dev_register("spp_dev");
 
 spp_dev::spp_dev(champsim::modules::ModuleBuilder builder)
-    : log2_block_size_(builder.get_parameter<unsigned>("log2_block_size")),
-      block_in_page_extent_(champsim::data::bits{builder.get_parameter<unsigned>("log2_page_size")},
-                            champsim::data::bits{builder.get_parameter<unsigned>("log2_block_size")}),
-      tag_extent_(champsim::data::bits{ST_TAG_BIT + builder.get_parameter<unsigned>("log2_page_size")},
-                  champsim::data::bits{builder.get_parameter<unsigned>("log2_page_size")})
+    : log2_block_size_(champsim::lg2(builder.get_parameter<unsigned>("block_size"))),
+      block_in_page_extent_(champsim::data::bits{champsim::lg2(builder.get_parameter<unsigned>("page_size"))},
+                            champsim::data::bits{champsim::lg2(builder.get_parameter<unsigned>("block_size"))}),
+      tag_extent_(champsim::data::bits{ST_TAG_BIT + champsim::lg2(builder.get_parameter<unsigned>("page_size"))},
+                  champsim::data::bits{champsim::lg2(builder.get_parameter<unsigned>("page_size"))})
 {
   cache_ = builder.get_parent<champsim::modules::cache_module>();
 }
@@ -55,8 +55,7 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
     confidence_q[i] = 0;
     delta_q[i] = 0;
   }
-  if (!std::empty(confidence_q))
-    confidence_q[0] = 100;
+  confidence_q[0] = 100;
   GHR.global_accuracy = GHR.pf_issued ? ((100 * GHR.pf_useful) / GHR.pf_issued) : 0;
 
   if constexpr (SPP_DEBUG_PRINT) {
@@ -86,7 +85,7 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
     PT.read_pattern(curr_sig, delta_q, confidence_q, lookahead_way, lookahead_conf, pf_q_tail, depth);
 
     do_lookahead = 0;
-    for (uint32_t i = pf_q_head; i < pf_q_tail && i < std::size(confidence_q); i++) {
+    for (uint32_t i = pf_q_head; i < pf_q_tail; i++) {
       if (confidence_q[i] >= PF_THRESHOLD) {
         champsim::address pf_addr{champsim::block_number{base_addr} + delta_q[i]};
 
@@ -408,7 +407,7 @@ void spp_dev::PATTERN_TABLE::read_pattern(uint32_t curr_sig, std::vector<typenam
     if constexpr (SPP_DEBUG_PRINT) {
       std::cout << "global_accuracy: " << _parent->GHR.global_accuracy << " lookahead_conf: " << lookahead_conf << std::endl;
     }
-  } else if (pf_q_tail < confidence_q.size()) {
+  } else {
     confidence_q[pf_q_tail] = 0;
   }
 }

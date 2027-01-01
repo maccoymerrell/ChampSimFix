@@ -152,7 +152,7 @@ inline std::size_t size(block_offset_extent ext) { return to_underlying(ext.uppe
 
 // Refresh the cached page/block extent values used by the default
 // constructors of ``page_number_extent`` / ``block_offset_extent`` etc.
-// Call once after publishing ``log2_page_size`` / ``log2_block_size`` to
+// Call once after publishing ``page_size`` / ``block_size`` to
 // ``ModuleBuilder::globals()`` so any subsequently-constructed address
 // slice picks up the new geometry. Avoids per-construction globals
 // lookups on the hot path.
