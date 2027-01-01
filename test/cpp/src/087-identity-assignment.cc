@@ -124,3 +124,32 @@ TEST_CASE("Identities are assigned internally: dense consumers, per-producer ids
     REQUIRE_FALSE(champsim::identities().consumer_id("nonesuch").has_value());
   }
 }
+
+namespace
+{
+struct bound_producer_087 : champsim::modules::packet_producer {
+  explicit bound_producer_087(champsim::modules::packet_consumer* consumer) { consumer_ = consumer; }
+  [[nodiscard]] bool eof() const override { return true; }
+};
+} // namespace
+
+TEST_CASE("A producer's id defaults to its consumer's until one is assigned, and a pinned id is kept")
+{
+  champsim::modules::packet_consumer consumer;
+  consumer.set_consumer_id(3);
+  bound_producer_087 producer{&consumer};
+  CHECK(producer.producer_id() == 3);
+
+  producer.set_producer_id(7);
+  CHECK(producer.producer_id() == 7);
+
+  producer.pin_producer_id(9);
+  producer.set_producer_id(1);
+  CHECK(producer.producer_id_pinned());
+  CHECK(producer.producer_id() == 9);
+
+  consumer.pin_consumer_id(4);
+  consumer.set_consumer_id(0);
+  CHECK(consumer.consumer_id_pinned());
+  CHECK(consumer.consumer_id() == 4);
+}

@@ -112,3 +112,13 @@ SCENARIO("A dram controller reports its size accurately")
     }
   }
 }
+
+TEST_CASE("A memory with one bank in one bank group maps every address to that bank")
+{
+  MEMORY_CONTROLLER uut{champsim::modules::ModuleBuilder{"t700_one_bank", "DRAM", champsim::defaults::default_memory_controller()}
+                            .add_parameter("banks", std::size_t{1})
+                            .add_parameter("bankgroups", std::size_t{1})};
+  const auto& mapping = uut.channels[0].address_mapping;
+  REQUIRE(mapping.get_bank(champsim::address{0xdeadbeef}) == 0);
+  REQUIRE(mapping.get_bankgroup(champsim::address{0xdeadbeef}) == 0);
+}

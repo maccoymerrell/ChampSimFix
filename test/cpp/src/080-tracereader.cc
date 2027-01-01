@@ -82,3 +82,8 @@ TEST_CASE("A tracereader reports emptiness on an empty trace")
   REQUIRE_FALSE(uut().has_value());
   REQUIRE(uut.eof());
 }
+
+TEST_CASE("A trace whose name is shorter than a compression suffix is opened as an uncompressed trace")
+{
+  REQUIRE_NOTHROW(get_tracereader("a", {}, false, false));
+}

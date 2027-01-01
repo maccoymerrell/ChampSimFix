@@ -1,4 +1,5 @@
 #include <catch.hpp>
+#include <stdexcept>
 
 #include "operable.h"
 
@@ -59,4 +60,10 @@ TEST_CASE("An operable with a scale greater than 2 skips multiple cycles")
   }
 
   REQUIRE(uut.count == num_cycles / 4);
+}
+
+TEST_CASE("An operable cannot be given a clock period that is not positive")
+{
+  REQUIRE_THROWS_AS(mock_operable{champsim::chrono::picoseconds{0}}, std::invalid_argument);
+  REQUIRE_THROWS_AS(mock_operable{champsim::chrono::picoseconds{-1}}, std::invalid_argument);
 }
