@@ -2,6 +2,8 @@
 #include <catch.hpp>
 #include <chrono>
 #include <limits>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -378,4 +380,28 @@ TEST_CASE("The deadlock threshold is 500000 cycles for each whole multiple betwe
     CHECK(environment_module::deadlock_cycles_for(4295, 1) == std::numeric_limits<int>::max());
     CHECK(environment_module::deadlock_cycles_for(std::numeric_limits<int64_t>::max(), 1) == std::numeric_limits<int>::max());
   }
+}
+
+TEST_CASE("A scope frame pushed onto a builder is read after its own parameters and before the frames it encloses")
+{
+  const auto frame = [](std::map<std::string, std::any> values) {
+    return std::make_shared<const std::map<std::string, std::any>>(std::move(values));
+  };
+  ModuleBuilder builder{"t094_scoped", "none"};
+  builder.add_parameter("own", 1);
+  builder.push_scope_frame(frame({{"own", std::any{2}}, {"outer", std::any{2}}, {"shadowed", std::any{2}}}));
+  builder.push_scope_frame(frame({{"shadowed", std::any{3}}}));
+
+  CHECK(builder.scope_frames().size() == 2);
+  CHECK(builder.get_parameter<int>("own") == 1);
+  CHECK(builder.get_parameter<int>("outer") == 2);
+  CHECK(builder.get_parameter<int>("shadowed") == 3);
+}
+
+TEST_CASE("A registry can be asked whether it knows a model or a type key")
+{
+  CHECK(champsim::modules::prefetcher::has_model("next_line"));
+  CHECK_FALSE(champsim::modules::prefetcher::has_model("t094_no_such_model"));
+  CHECK(champsim::type_registry::has_type("frequency"));
+  CHECK_FALSE(champsim::type_registry::has_type("t094_no_such_type"));
 }

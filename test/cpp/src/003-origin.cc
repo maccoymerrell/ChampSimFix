@@ -1,5 +1,6 @@
 #include <catch.hpp>
 
+#include "instruction.h"
 #include "origin.h"
 
 TEST_CASE("An origin exposes the same identities under canonical and domain names")
@@ -42,4 +43,13 @@ TEST_CASE("Origins compare by both coordinates")
   REQUIRE(champsim::origin{1, 2} != champsim::origin{2, 2});
   REQUIRE(champsim::origin{1, 2} < champsim::origin{1, 3});
   REQUIRE(champsim::origin{1, 3} < champsim::origin{2, 0});
+}
+
+TEST_CASE("A cloudsuite record's own address space replaces the producer of the origin it is read under")
+{
+  cloudsuite_instr record{};
+  record.asid[0] = 0x80;
+  record.asid[1] = 0x04;
+  const ooo_model_instr uut{champsim::origin{3, 3}, record};
+  REQUIRE(uut.origin == champsim::origin{3, 0x80});
 }

@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <any>
 #include <map>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -12,6 +14,7 @@
 #include "modules.h"
 #include "phase_info.h"
 #include "stat_report.h"
+#include "stats_printer.h"
 
 namespace {
 
@@ -180,4 +183,60 @@ TEST_CASE("json_stat_builder produces nested groups and arrays") {
   REQUIRE(b.json()["name"]  == "hello");
   REQUIRE(b.json()["nested"]["inner"] == 1);
   REQUIRE(b.json()["series"].size() == 3);
+}
+
+TEST_CASE("A lifecycle module is told whether a phase is a warmup phase, and can read it afterwards") {
+  struct recording_lifecycle : champsim::module_lifecycle {
+    std::vector<bool> begun;
+    void begin_phase(bool warmup) override { begun.push_back(warmup); }
+  } uut;
+
+  REQUIRE(uut.is_warmup());
+  uut._begin_phase(false);
+  REQUIRE_FALSE(uut.is_warmup());
+  uut._begin_phase(true);
+  REQUIRE(uut.is_warmup());
+  REQUIRE(uut.begun == std::vector<bool>{false, true});
+}
+
+TEST_CASE("A created module carries the interface, model and name its statistics are reported under") {
+  auto builder = champsim::modules::ModuleBuilder("stat_identity_core", "STATS_CORE_912");
+  stats_env env_dummy(champsim::modules::ModuleBuilder{});
+  auto* core = champsim::modules::core_module::create_instance(builder, &env_dummy);
+
+  REQUIRE(core->stat_interface() == "core");
+  REQUIRE(core->stat_model() == "STATS_CORE_912");
+  REQUIRE(core->stat_name() == "stat_identity_core");
+  REQUIRE(core->consumer_name() == "stat_identity_core");
+}
+
+TEST_CASE("interface_registry names every interface, with the name it is displayed under") {
+  const auto names = champsim::modules::interface_registry::get_interface_names();
+  REQUIRE(std::find(std::begin(names), std::end(names), "replacement") != std::end(names));
+  REQUIRE(champsim::modules::interface_registry::interface_display_name("replacement") == "replacement policies");
+  REQUIRE(champsim::modules::interface_registry::interface_display_name("t912_no_such_interface").empty());
+}
+
+TEST_CASE("The printers write a phase's statistics as its modules reported them") {
+  champsim::phase_stats phase;
+  phase.name = "t912 phase";
+  phase.workloads = {{0, "a.trace"}};
+  phase.lines = {"whole phase line"};
+  phase.stats["core"] = 1;
+  phase.roi["cpu0"].lines = {"region line"};
+  phase.roi["cpu0"].stats["core"] = 2;
+  std::vector<champsim::phase_stats> phases{phase};
+
+  std::ostringstream plain;
+  champsim::plain_printer{plain}.print(phases);
+  REQUIRE(plain.str() == "=== t912 phase ===\nCPU 0 runs a.trace\n\nRegion of Interest Statistics (cpu0)\n\nregion line\n\nSimulation Statistics\n\nwhole phase line\n");
+
+  std::ostringstream as_json;
+  champsim::json_printer{as_json}.print(phases);
+  nlohmann::json expected;
+  expected["name"] = "t912 phase";
+  expected["traces"] = std::vector<std::string>{"a.trace"};
+  expected["roi"]["cpu0"]["core"] = 2;
+  expected["sim"]["core"] = 1;
+  REQUIRE(nlohmann::json::parse(as_json.str()) == nlohmann::json::array({expected}));
 }

@@ -290,3 +290,15 @@ TEMPLATE_TEST_CASE("A lru_table returns the evicted block on invalidation", "",
     }
   }
 }
+
+TEST_CASE("A lru_table reduces a set index too wide for its signed index before narrowing it")
+{
+  champsim::lru_table<::strong_type<champsim::address>, ::strong_type_getter, ::strong_type_getter> by_address{2, 1};
+  const champsim::address kernel_address{0xffff'ffff'8000'0001};
+  by_address.fill({kernel_address});
+  REQUIRE(by_address.check_hit({kernel_address}).has_value());
+
+  champsim::lru_table<::strong_type<uint64_t>, ::strong_type_getter, ::strong_type_getter> by_number{2, 1};
+  by_number.fill({0x8000'0000'0000'0001});
+  REQUIRE(by_number.check_hit({0x8000'0000'0000'0001}).has_value());
+}

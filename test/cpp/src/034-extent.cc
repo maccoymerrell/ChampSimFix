@@ -1,7 +1,9 @@
 #define CATCH_CONFIG_RUNTIME_STATIC_REQUIRE
 #include <catch.hpp>
 
+#include "champsim.h"
 #include "extent.h"
+#include "modules.h"
 #include "util/units.h"
 
 using namespace champsim::data::data_literals;
@@ -173,4 +175,18 @@ TEST_CASE("Values can be translated to higher extents")
   INFO((given >> champsim::to_underlying(to.lower)));
   INFO((given >> (champsim::to_underlying(to.lower) - champsim::to_underlying(from.lower))));
   REQUIRE(champsim::translate(given, from, to) == expected);
+}
+
+TEST_CASE("The page and block extents follow the sizes published as globals")
+{
+  auto& globals = champsim::modules::ModuleBuilder::globals();
+  globals.add_parameter("log2_page_size", 13u);
+  globals.add_parameter("log2_block_size", 7u);
+  champsim::refresh_address_extents();
+
+  const champsim::address address{0x6080};
+  CHECK(champsim::page_number{address}.to<int>() == 3);
+  CHECK(champsim::page_offset{address}.to<int>() == 0x80);
+  CHECK(champsim::block_number{address}.to<int>() == 0xc1);
+  CHECK(champsim::block_offset{address}.to<int>() == 0);
 }

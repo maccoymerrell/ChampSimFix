@@ -556,3 +556,53 @@ SCENARIO("The explicit environment derives its deadlock threshold from its modul
     }
   }
 }
+
+// ====== Lists of lifecycle modules ======
+
+namespace {
+// A core that records the lifecycle modules its configuration lists for it
+struct listing_core_502 : public champsim::modules::core_module {
+  std::vector<champsim::module_lifecycle*> listed;
+
+  explicit listing_core_502(ModuleBuilder builder)
+      : core_module(champsim::chrono::picoseconds{250}), listed(builder.get_parameter<std::vector<champsim::module_lifecycle*>>("t502_listed"))
+  {
+  }
+
+  void push_instruction(ooo_model_instr) override {}
+  std::size_t instructions_requested() override { return 0; }
+  uint64_t sim_instr() const override { return 0; }
+  uint64_t sim_cycle() const override { return 0; }
+  long operate() override { return 0; }
+  cpu_stats get_sim_stats() const override { return {}; }
+};
+
+static champsim::modules::core_module::register_module<listing_core_502> listing_core_reg_502("LISTING_CORE_502");
+} // namespace
+
+SCENARIO("A list of @-references can be read as the lifecycle modules it names") {
+  GIVEN("One module that lists two cores, and one that lists a cache and a core") {
+    // STATS_CORE_912 and STATS_CACHE_912 are the test models of 912-stats-provider.cc
+    json config = {{"children", json::array({
+        {{"name", "t502_core_a"}, {"module", "core"}, {"model", "STATS_CORE_912"}},
+        {{"name", "t502_core_b"}, {"module", "core"}, {"model", "STATS_CORE_912"}},
+        {{"name", "t502_cache"}, {"module", "cache"}, {"model", "STATS_CACHE_912"}},
+        {{"name", "t502_same"}, {"module", "core"}, {"model", "LISTING_CORE_502"}, {"t502_listed", json::array({"@t502_core_b", "@t502_core_a"})}},
+        {{"name", "t502_mixed"}, {"module", "core"}, {"model", "LISTING_CORE_502"}, {"t502_listed", json::array({"@t502_cache", "@t502_core_a"})}},
+    })}};
+    auto* env = make_explicit_env(config);
+
+    auto cores = env->typed_view<champsim::modules::core_module>("core");
+    REQUIRE(cores.size() == 4);
+    champsim::module_lifecycle* core_a = &cores[0].get();
+    champsim::module_lifecycle* core_b = &cores[1].get();
+    champsim::module_lifecycle* cache = get_cache(env, "t502_cache");
+
+    THEN("A list of one interface names its modules in the order given") {
+      REQUIRE(dynamic_cast<listing_core_502&>(cores[2].get()).listed == std::vector<champsim::module_lifecycle*>{core_b, core_a});
+    }
+    THEN("A list of several interfaces does too") {
+      REQUIRE(dynamic_cast<listing_core_502&>(cores[3].get()).listed == std::vector<champsim::module_lifecycle*>{cache, core_a});
+    }
+  }
+}
