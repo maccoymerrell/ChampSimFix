@@ -220,8 +220,8 @@ public:
   void initialize() final;
   long operate() final;
   long poll_cycle() final;
-  void begin_phase(bool warmup) override;
-  void end_phase(champsim::stat_report& out) override;
+  void begin_phase(bool warmup) final;
+  void end_phase(champsim::stat_report& out) final;
   void print_deadlock() final;
 
   stats_type get_sim_stats(std::size_t channel_no) const final;

@@ -143,8 +143,8 @@ public:
 
   void initialize() final;
   long operate() final;
-  void begin_phase(bool warmup) override;
-  void end_phase(champsim::stat_report& out) override;
+  void begin_phase(bool warmup) final;
+  void end_phase(champsim::stat_report& out) final;
 
   void push_instruction(ooo_model_instr instr) final;
   std::size_t instructions_requested() final;
