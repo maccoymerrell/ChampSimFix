@@ -205,8 +205,7 @@ class default_phase_controller : public champsim::modules::phase_controller
           if (key != "name" && key != "length" && !is_flag) {
             malformed(fmt::format("has a phase with the key \"{}\"; a phase's keys are name, length, is_warmup and roi", key));
           }
-          if ((key == "name" && !value.is_string()) || (is_flag && !value.is_boolean())
-              || (key == "length" && !champsim::type_registry::is_count(value))) {
+          if ((key == "name" && !value.is_string()) || (is_flag && !value.is_boolean()) || (key == "length" && !champsim::type_registry::is_count(value))) {
             malformed(fmt::format("has a \"{}\" that is not a {}", key, key == "name" ? "string" : is_flag ? "boolean" : "whole number that is not negative"));
           }
         }
